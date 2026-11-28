@@ -70,15 +70,16 @@ func newContractEnv(t *testing.T, mutate func(*fake.Dev)) contractEnv {
 		mutate(d)
 	}
 	store := verdicts.NewMemStore()
-	if err := store.InsertRubric(context.Background(), verdicts.Rubric{ID: "superwitness-canary", Version: 1,
+	if err := store.InsertRubric(context.Background(), verdicts.Rubric{Workspace: auth.DevWorkspace, ID: "superwitness-canary", Version: 1,
 		Name: "superwitness canary round trip", Scale: json.RawMessage(`{"score":[0,1]}`), CreatedBy: "prn_operator"}); err != nil {
 		t.Fatal(err)
 	}
 	ops := &api.Ops{
+		Evidence: source.FixedWorkspace(auth.DevWorkspace),
 		Join: &join.Joiner{Superpipeline: d.SP, AgentPod: d.AP, Traces: d.Traces, Logs: d.Logs, Errors: d.Errors,
 			Verdicts: store, Principals: d},
 		Spans: d, Logs: d, Attempts: d,
-		Verdicts: &verdicts.Service{Store: store, Subjects: &join.Subjects{Superpipeline: d.SP, AgentPod: d.AP, Attempts: d}},
+		Verdicts: &verdicts.Service{Store: store, Subjects: &join.Subjects{Superpipeline: d.SP, AgentPod: d.AP, Attempts: d, Evidence: source.FixedWorkspace(auth.DevWorkspace)}},
 	}
 	srv := httptest.NewServer((&api.Server{Ops: ops, Auth: auth.DevAuthenticator{}, MCP: mcp.NewHandler(ops, "contract")}).Handler())
 	t.Cleanup(srv.Close)

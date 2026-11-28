@@ -3,6 +3,7 @@ package auth
 import (
 	"bytes"
 	"context"
+	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -243,4 +244,47 @@ func ReadSecretFile(path string) (string, error) {
 		return "", fmt.Errorf("%s: empty", path)
 	}
 	return s, nil
+}
+
+// OwnWorkspace reads the workspace a service token was minted for: the organization plane's org
+// claim, or the hub's tenant. It is for a token superwitness obtained itself, from its issuer, in
+// exchange for its own credential (a TokenSource's), and so checks no signature: the issuer's
+// answer over TLS is already what superwitness sends its sources as proof of who it is. It must
+// never be given a token a caller presented; those go through an Authenticator.
+func OwnWorkspace(token string) (string, error) {
+	parts := strings.Split(token, ".")
+	if len(parts) != 3 {
+		return "", errors.New("the service token is not a JWT")
+	}
+	payload, err := base64.RawURLEncoding.DecodeString(parts[1])
+	if err != nil {
+		return "", errors.New("the service token's payload is not base64url")
+	}
+	var c struct {
+		Org    string `json:"org"`
+		Tenant string `json:"tenant"`
+	}
+	if err := json.Unmarshal(payload, &c); err != nil {
+		return "", errors.New("the service token's payload is not a JSON object")
+	}
+	switch {
+	case c.Org != "":
+		return c.Org, nil
+	case c.Tenant != "":
+		return c.Tenant, nil
+	}
+	return "", errors.New("the service token names no workspace (no org or tenant claim)")
+}
+
+// SourceWorkspace answers which workspace the tokens of ts are minted for, by reading the
+// current one. It follows the token source's own cache, so it costs an exchange only when the
+// sources themselves would.
+func SourceWorkspace(ts TokenSource) func(context.Context) (string, error) {
+	return func(ctx context.Context) (string, error) {
+		tok, err := ts.Token(ctx)
+		if err != nil {
+			return "", err
+		}
+		return OwnWorkspace(tok)
+	}
 }

@@ -119,13 +119,18 @@ func TestMigrateDSNFallsBackToDatabaseURL(t *testing.T) {
 }
 
 func TestLoadMigrateNeedsOnlyADatabaseURL(t *testing.T) {
-	dsn, err := LoadMigrate(env(map[string]string{"SW_MIGRATE_DATABASE_URL": " postgres://owner ", "SW_DATABASE_URL": "postgres://app"}))
-	if err != nil || dsn != "postgres://owner" {
-		t.Errorf("both set: %q %v", dsn, err)
+	m, err := LoadMigrate(env(map[string]string{"SW_MIGRATE_DATABASE_URL": " postgres://owner ", "SW_DATABASE_URL": "postgres://app"}))
+	if err != nil || m.DSN != "postgres://owner" || m.ExistingDataWorkspace != "" {
+		t.Errorf("both set: %+v %v", m, err)
 	}
-	dsn, err = LoadMigrate(env(map[string]string{"SW_DATABASE_URL": "postgres://app"}))
-	if err != nil || dsn != "postgres://app" {
-		t.Errorf("fallback: %q %v", dsn, err)
+	m, err = LoadMigrate(env(map[string]string{"SW_DATABASE_URL": "postgres://app"}))
+	if err != nil || m.DSN != "postgres://app" {
+		t.Errorf("fallback: %+v %v", m, err)
+	}
+	// The one-time owner of rows recorded before workspaces reaches the migration.
+	m, err = LoadMigrate(env(map[string]string{"SW_DATABASE_URL": "postgres://app", "SW_EXISTING_DATA_WORKSPACE": " org_000000000000000000aa "}))
+	if err != nil || m.ExistingDataWorkspace != "org_000000000000000000aa" {
+		t.Errorf("existing data workspace: %+v %v", m, err)
 	}
 	_, err = LoadMigrate(env(map[string]string{}))
 	if err == nil || !strings.Contains(err.Error(), "SW_MIGRATE_DATABASE_URL") || !strings.Contains(err.Error(), "SW_DATABASE_URL") {

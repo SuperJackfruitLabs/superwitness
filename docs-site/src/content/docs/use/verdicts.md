@@ -105,15 +105,19 @@ A rubric standard must name a rubric version that exists, or the verdict is 422
 Rubrics are recorded with the binary, against the same database:
 
 ```sh
-superwitness rubric-add -id press -version 1 -name Press \
+superwitness rubric-add -workspace org_0123456789abcdef0123 -id press -version 1 -name Press \
   -scale '{"kind":"decision","options":["pass","fail"]}' -body-file press.md -created-by prn_human01
 ```
 
-All six flags are required: `-id`, `-version` (1 or more), `-name`, `-scale` (valid JSON),
-`-body-file` (a file holding the rubric text) and `-created-by` (the author's principal id).
+All seven flags are required: `-workspace` (the id of the workspace the rubric is for: under the
+organization plane its `org_` id, otherwise the hub's tenant id, and `dev` in fake mode), `-id`,
+`-version` (1 or more), `-name`, `-scale` (valid JSON), `-body-file` (a file holding the rubric
+text) and `-created-by` (the author's principal id). A rubric belongs to that one workspace: only
+its members list it, read it and judge against it, and another workspace may record a rubric
+with the same id and version of its own.
 `rubric-add` needs `SW_DATABASE_URL`. It runs any pending migrations first, over
 `SW_MIGRATE_DATABASE_URL` when that is set, then inserts the rubric over `SW_DATABASE_URL` and
-prints `rubric:press@1 recorded`. Give rubrics ids that a standard can name: letters, digits,
+prints `rubric:press@1 recorded for workspace org_0123456789abcdef0123`. Give rubrics ids that a standard can name: letters, digits,
 `_`, `.` and `-`, up to 64.
 
 The printed standard is the exact value you can use in the next verdict. Version 1 is now fixed;

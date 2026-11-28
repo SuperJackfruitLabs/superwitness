@@ -126,11 +126,13 @@ func rubricAdd(args []string, getenv func(string) string, stderr io.Writer) int 
 	scale := fs.String("scale", "", `scale as JSON, e.g. {"kind":"decision","options":["pass","fail"]}`)
 	bodyFile := fs.String("body-file", "", "file holding the rubric text")
 	createdBy := fs.String("created-by", "", "principal id of the author (prn_…)")
+	workspace := fs.String("workspace", "", "id of the workspace the rubric is for (under the organization plane, its org_ id)")
 	if err := fs.Parse(args); err != nil {
 		return 2
 	}
-	if *id == "" || *ver < 1 || *name == "" || *scale == "" || *bodyFile == "" || *createdBy == "" || !json.Valid([]byte(*scale)) {
-		fmt.Fprintln(stderr, "rubric-add: -id, -version (>=1), -name, -scale (JSON), -body-file and -created-by are required")
+	if *id == "" || *ver < 1 || *name == "" || *scale == "" || *bodyFile == "" || *createdBy == "" || !json.Valid([]byte(*scale)) ||
+		!verdicts.ValidWorkspaceName(*workspace) {
+		fmt.Fprintln(stderr, "rubric-add: -workspace, -id, -version (>=1), -name, -scale (JSON), -body-file and -created-by are required")
 		return 2
 	}
 	if _, ok := verdicts.RecogniseScale(json.RawMessage(*scale)); !ok {
@@ -160,12 +162,12 @@ func rubricAdd(args []string, getenv func(string) string, stderr io.Writer) int 
 		return 1
 	}
 	defer pool.Close()
-	err = (&verdicts.PGStore{Pool: pool}).InsertRubric(ctx, verdicts.Rubric{ID: *id, Version: *ver, Name: *name,
+	err = (&verdicts.PGStore{Pool: pool}).InsertRubric(ctx, verdicts.Rubric{Workspace: *workspace, ID: *id, Version: *ver, Name: *name,
 		Scale: json.RawMessage(*scale), Body: string(body), CreatedBy: *createdBy, CreatedAt: time.Now().UTC()})
 	if err != nil {
 		fmt.Fprintln(stderr, "rubric-add:", err)
 		return 1
 	}
-	fmt.Printf("rubric:%s@%d recorded\n", *id, *ver)
+	fmt.Printf("rubric:%s@%d recorded for workspace %s\n", *id, *ver, *workspace)
 	return 0
 }

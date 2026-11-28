@@ -132,7 +132,28 @@ SuperWitness reads `scope` only from agent and service tokens. A token whose `en
 `superwitness` is answered `403 {"error":"product_not_enabled","org":"org_…"}`.
 
 Every such principal is admitted; which principals can get a token for SuperWitness's audience
-is decided at the hub. The principal kind decides how its verdicts are recorded: their
+is decided at the hub.
+
+**Workspaces.** The token also says which workspace the caller acts for: its `org` claim under
+the organization plane, its `tenant` claim otherwise. Nothing else can: not a request body, a
+query string or a header. Everything SuperWitness stores belongs to one workspace, and a caller
+reads and writes its own workspace's and no other:
+
+- A reported run belongs to the reporter's workspace. Two workspaces may each report a run with
+  the same `source` and `external_ref`; each sees its own.
+- A verdict belongs to its judge's workspace, with its idempotency key, and can supersede only a
+  verdict of that workspace. A rubric belongs to the workspace it was recorded for.
+- What SuperWitness reads from the other products (run documents, spans, logs, transcripts and
+  the by-attempt lookup) belongs to the workspace of SuperWitness's own service credential,
+  because SuperPipeline and the hub show that credential one workspace's runs. Only that
+  workspace's callers are shown it. Spans and logs are matched by run id alone, so they are
+  shown only for a run SuperPipeline or the hub knows.
+
+Whatever belongs to another workspace answers exactly as something that does not exist: 404
+`run_not_found`, `attempt_not_found`, `subject_not_found` or `rubric_not_found`, 422
+`unknown_rubric` or `supersedes_not_found`, or an empty list. One deployment therefore reads the
+other products for one workspace; a second workspace needs its reporters' service principals in
+its own workspace, and sees the run registry and its own verdicts and rubrics. The principal kind decides how its verdicts are recorded: their
 `judge_kind`, their default `kind`, and whether it may judge work it executed
 ([Verdicts](/use/verdicts/#subjects-and-who-may-judge-them)).
 

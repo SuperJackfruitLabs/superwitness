@@ -28,6 +28,9 @@ const (
 )
 
 type Verdict struct {
+	// Workspace owns the verdict: the workspace of the token that recorded it. It is never read
+	// from a request and never shown; every read is filtered by it.
+	Workspace      string          `json:"-"`
 	ID             string          `json:"id"`
 	IdempotencyKey string          `json:"idempotency_key"`
 	Kind           string          `json:"kind"`
@@ -49,6 +52,7 @@ type SubjectKey struct {
 }
 
 type Rubric struct {
+	Workspace string // the workspace the rubric belongs to
 	ID        string
 	Version   int
 	Name      string
@@ -58,10 +62,10 @@ type Rubric struct {
 	CreatedAt time.Time
 }
 
-// RubricReader reads rubrics for the API.
+// RubricReader reads one workspace's rubrics for the API.
 type RubricReader interface {
-	ListRubrics(ctx context.Context) ([]Rubric, error)
-	GetRubric(ctx context.Context, id string, version int) (Rubric, error)
+	ListRubrics(ctx context.Context, workspace string) ([]Rubric, error)
+	GetRubric(ctx context.Context, workspace, id string, version int) (Rubric, error)
 }
 
 var (
@@ -69,14 +73,27 @@ var (
 	ErrAlreadySuperseded = errors.New("verdict already superseded")
 	ErrRubricExists      = errors.New("rubric version already exists")
 	ErrUnavailable       = errors.New("verdict store unavailable")
+	// ErrNoWorkspace is a store call that names no workspace. Nothing is read or written for it.
+	ErrNoWorkspace = errors.New("no workspace named")
 )
 
+// Store keeps every workspace's verdicts and rubrics apart. Each call names the workspace it
+// acts for (Insert and InsertRubric in the record itself) and sees no other workspace's rows: a
+// verdict or rubric that belongs to another workspace is ErrNotFound, exactly as a missing one.
+// An empty workspace is ErrNoWorkspace.
 type Store interface {
 	Insert(ctx context.Context, v Verdict) (Verdict, bool, error)
-	GetByKey(ctx context.Context, key string) (Verdict, error)
-	Get(ctx context.Context, id string) (Verdict, error)
-	HasSuccessor(ctx context.Context, id string) (bool, error)
-	ListCurrent(ctx context.Context, subjects []SubjectKey) ([]Verdict, error)
-	RubricExists(ctx context.Context, id string, version int) (bool, error)
+	GetByKey(ctx context.Context, workspace, key string) (Verdict, error)
+	Get(ctx context.Context, workspace, id string) (Verdict, error)
+	HasSuccessor(ctx context.Context, workspace, id string) (bool, error)
+	ListCurrent(ctx context.Context, workspace string, subjects []SubjectKey) ([]Verdict, error)
+	RubricExists(ctx context.Context, workspace, id string, version int) (bool, error)
 	InsertRubric(ctx context.Context, r Rubric) error
+}
+
+func needWorkspace(workspace string) error {
+	if workspace == "" {
+		return ErrNoWorkspace
+	}
+	return nil
 }

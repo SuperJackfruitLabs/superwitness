@@ -84,7 +84,10 @@ func NewHandler(ops *api.Ops, version string) http.Handler {
 	}, &sdk.StreamableHTTPOptions{Stateless: true})
 }
 
+// NewServer builds the tools for one caller. Every tool acts for the caller's workspace, the one
+// its verified token names (caller.Tenant); no tool argument names a workspace.
 func NewServer(ops *api.Ops, caller auth.Principal, version string) *sdk.Server {
+	ws := caller.Tenant
 	s := sdk.NewServer(&sdk.Implementation{Name: "superwitness", Version: version}, nil)
 
 	sdk.AddTool(s, &sdk.Tool{Name: "get_run",
@@ -94,7 +97,7 @@ func NewServer(ops *api.Ops, caller auth.Principal, version string) *sdk.Server 
 			if err != nil {
 				return toolError(err), nil, nil
 			}
-			doc, err := ops.GetRun(ctx, ref)
+			doc, err := ops.GetRun(ctx, ws, ref)
 			if err != nil {
 				return toolError(err), nil, nil
 			}
@@ -107,7 +110,7 @@ func NewServer(ops *api.Ops, caller auth.Principal, version string) *sdk.Server 
 			if err != nil {
 				return toolError(err), nil, nil
 			}
-			page, err := ops.ListSpans(ctx, ref, in.Cursor, in.Limit)
+			page, err := ops.ListSpans(ctx, ws, ref, in.Cursor, in.Limit)
 			if err != nil {
 				return toolError(err), nil, nil
 			}
@@ -120,7 +123,7 @@ func NewServer(ops *api.Ops, caller auth.Principal, version string) *sdk.Server 
 			if err != nil {
 				return toolError(err), nil, nil
 			}
-			page, err := ops.ListLogs(ctx, ref, in.Cursor, in.Level, in.Limit)
+			page, err := ops.ListLogs(ctx, ws, ref, in.Cursor, in.Level, in.Limit)
 			if err != nil {
 				return toolError(err), nil, nil
 			}
@@ -130,7 +133,7 @@ func NewServer(ops *api.Ops, caller auth.Principal, version string) *sdk.Server 
 	sdk.AddTool(s, &sdk.Tool{Name: "list_runs",
 		Description: "Runs reported to superwitness's run registry, newest first, with per-status counts and each run's latest verdict. Filter by source, scope, status, executor, stage_key, time, or needs_verdict."},
 		func(ctx context.Context, _ *sdk.CallToolRequest, in ListRunsArgs) (*sdk.CallToolResult, any, error) {
-			page, err := ops.ListRuns(ctx, api.RunQuery{Source: in.Source, Scope: in.Scope, Status: in.Status,
+			page, err := ops.ListRuns(ctx, ws, api.RunQuery{Source: in.Source, Scope: in.Scope, Status: in.Status,
 				Executor: in.Executor, StageKey: in.StageKey, Since: in.Since, Until: in.Until, NeedsVerdict: in.NeedsVerdict,
 				Cursor: in.Cursor, Limit: in.Limit})
 			if err != nil {

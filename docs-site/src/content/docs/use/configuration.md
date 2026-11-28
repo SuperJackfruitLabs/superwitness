@@ -40,6 +40,7 @@ trimmed from every value.
 | `SW_TRUSTED_PROXIES` | no / no | this host's own addresses | IP addresses or CIDR prefixes whose `CF-Connecting-IP` header is believed. |
 | `SW_SOURCE_TIMEOUT` | no / no | `2s` | how long each source has to answer, as a Go duration such as `2s` or `1500ms`; it must be positive. |
 | `SW_OTLP_ENDPOINT` | no / no | none: SuperWitness sends no telemetry of its own | the OTLP/HTTP endpoint for SuperWitness's own traces and metrics ([Sending telemetry](/use/telemetry/#superwitnesss-own-telemetry)). |
+| `SW_EXISTING_DATA_WORKSPACE` | once, when upgrading a database that holds rows / same | none | the id of the workspace that owns every run, verdict and rubric recorded before SuperWitness kept workspaces apart: under the organization plane its `org_` id, otherwise the hub's tenant id. Read by the one migration that adds the workspace column, by `serve` and by `superwitness migrate` alike; without it that migration refuses a database that already holds rows, and changes nothing ([Install](/install/#migrate)). Not read again once the migration has run. |
 | `SW_FAKE_SOURCES` | no / – | `false` | `1` or `true` serves the built-in development run and accepts development tokens ([Install](/install/#try-it-without-the-other-products)). Accepts `true`/`false`/`1`/`0`; empty is false. |
 
 With the plane, SuperWitness asks for tokens using `SW_HUB_AUDIENCE` and

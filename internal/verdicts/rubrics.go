@@ -5,7 +5,6 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"fmt"
 	"sort"
 
 	"github.com/jackc/pgx/v5"
@@ -22,39 +21,47 @@ func sortRubrics(rs []Rubric) {
 	})
 }
 
-func (m *MemStore) ListRubrics(_ context.Context) ([]Rubric, error) {
+func (m *MemStore) ListRubrics(_ context.Context, workspace string) ([]Rubric, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	if m.Fail != nil {
 		return nil, m.Fail
 	}
+	if err := needWorkspace(workspace); err != nil {
+		return nil, err
+	}
 	out := make([]Rubric, 0, len(m.rubrics))
 	for _, r := range m.rubrics {
-		out = append(out, r)
+		if r.Workspace == workspace {
+			out = append(out, r)
+		}
 	}
 	sortRubrics(out)
 	return out, nil
 }
 
-func (m *MemStore) GetRubric(_ context.Context, id string, version int) (Rubric, error) {
+func (m *MemStore) GetRubric(_ context.Context, workspace, id string, version int) (Rubric, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	if m.Fail != nil {
 		return Rubric{}, m.Fail
 	}
-	r, ok := m.rubrics[fmt.Sprintf("%s@%d", id, version)]
+	if err := needWorkspace(workspace); err != nil {
+		return Rubric{}, err
+	}
+	r, ok := m.rubrics[rubricKey(workspace, id, version)]
 	if !ok {
 		return Rubric{}, ErrRubricNotFound
 	}
 	return r, nil
 }
 
-const rubricCols = `id, version, name, scale, body, created_by, created_at`
+const rubricCols = `workspace, id, version, name, scale, body, created_by, created_at`
 
 func scanRubric(row pgx.Row) (Rubric, error) {
 	var r Rubric
 	var scale []byte
-	if err := row.Scan(&r.ID, &r.Version, &r.Name, &scale, &r.Body, &r.CreatedBy, &r.CreatedAt); err != nil {
+	if err := row.Scan(&r.Workspace, &r.ID, &r.Version, &r.Name, &scale, &r.Body, &r.CreatedBy, &r.CreatedAt); err != nil {
 		return Rubric{}, err
 	}
 	r.Scale, r.CreatedAt = canonical(scale), r.CreatedAt.UTC()
@@ -71,8 +78,11 @@ func canonical(raw []byte) json.RawMessage {
 	return buf.Bytes()
 }
 
-func (s *PGStore) ListRubrics(ctx context.Context) ([]Rubric, error) {
-	rows, err := s.Pool.Query(ctx, `SELECT `+rubricCols+` FROM rubrics ORDER BY id, version DESC`)
+func (s *PGStore) ListRubrics(ctx context.Context, workspace string) ([]Rubric, error) {
+	if err := needWorkspace(workspace); err != nil {
+		return nil, err
+	}
+	rows, err := s.Pool.Query(ctx, `SELECT `+rubricCols+` FROM rubrics WHERE workspace = $1 ORDER BY id, version DESC`, workspace)
 	if err != nil {
 		return nil, unavailable(err)
 	}
@@ -91,8 +101,12 @@ func (s *PGStore) ListRubrics(ctx context.Context) ([]Rubric, error) {
 	return out, nil
 }
 
-func (s *PGStore) GetRubric(ctx context.Context, id string, version int) (Rubric, error) {
-	r, err := scanRubric(s.Pool.QueryRow(ctx, `SELECT `+rubricCols+` FROM rubrics WHERE id = $1 AND version = $2`, id, version))
+func (s *PGStore) GetRubric(ctx context.Context, workspace, id string, version int) (Rubric, error) {
+	if err := needWorkspace(workspace); err != nil {
+		return Rubric{}, err
+	}
+	r, err := scanRubric(s.Pool.QueryRow(ctx, `SELECT `+rubricCols+` FROM rubrics WHERE workspace = $1 AND id = $2 AND version = $3`,
+		workspace, id, version))
 	if errors.Is(err, pgx.ErrNoRows) {
 		return Rubric{}, ErrRubricNotFound
 	}
@@ -102,7 +116,7 @@ func (s *PGStore) GetRubric(ctx context.Context, id string, version int) (Rubric
 	return r, nil
 }
 
-func (g *Gated) ListRubrics(ctx context.Context) ([]Rubric, error) {
+func (g *Gated) ListRubrics(ctx context.Context, workspace string) ([]Rubric, error) {
 	if !g.Ready() {
 		return nil, ErrUnavailable
 	}
@@ -110,10 +124,10 @@ func (g *Gated) ListRubrics(ctx context.Context) ([]Rubric, error) {
 	if !ok {
 		return nil, ErrUnavailable
 	}
-	return rr.ListRubrics(ctx)
+	return rr.ListRubrics(ctx, workspace)
 }
 
-func (g *Gated) GetRubric(ctx context.Context, id string, version int) (Rubric, error) {
+func (g *Gated) GetRubric(ctx context.Context, workspace, id string, version int) (Rubric, error) {
 	if !g.Ready() {
 		return Rubric{}, ErrUnavailable
 	}
@@ -121,5 +135,5 @@ func (g *Gated) GetRubric(ctx context.Context, id string, version int) (Rubric, 
 	if !ok {
 		return Rubric{}, ErrUnavailable
 	}
-	return rr.GetRubric(ctx, id, version)
+	return rr.GetRubric(ctx, workspace, id, version)
 }

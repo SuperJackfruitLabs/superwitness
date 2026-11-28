@@ -13,10 +13,10 @@ import (
 )
 
 var (
-	human    = auth.Principal{ID: "prn_human01", Kind: auth.KindHuman}
-	grader   = auth.Principal{ID: "prn_grader01", Kind: auth.KindAgent}
-	executor = auth.Principal{ID: "prn_agent01", Kind: auth.KindAgent}
-	canary   = auth.Principal{ID: "prn_canary", Kind: auth.KindService}
+	human    = auth.Principal{ID: "prn_human01", Kind: auth.KindHuman, Tenant: wsA}
+	grader   = auth.Principal{ID: "prn_grader01", Kind: auth.KindAgent, Tenant: wsA}
+	executor = auth.Principal{ID: "prn_agent01", Kind: auth.KindAgent, Tenant: wsA}
+	canary   = auth.Principal{ID: "prn_canary", Kind: auth.KindService, Tenant: wsA}
 )
 
 type fakeSubjects struct {
@@ -25,22 +25,25 @@ type fakeSubjects struct {
 	attempt    Subject
 	attemptErr error
 	calls      int
+	workspace  string // the workspace the last subject was resolved for
 }
 
-func (f *fakeSubjects) ResolveRun(context.Context, source.RunRef) (Subject, error) {
+func (f *fakeSubjects) ResolveRun(_ context.Context, workspace string, _ source.RunRef) (Subject, error) {
 	f.calls++
+	f.workspace = workspace
 	return f.run, f.runErr
 }
 
-func (f *fakeSubjects) ResolveAttempt(context.Context, string) (Subject, error) {
+func (f *fakeSubjects) ResolveAttempt(_ context.Context, workspace, _ string) (Subject, error) {
 	f.calls++
+	f.workspace = workspace
 	return f.attempt, f.attemptErr
 }
 
 func newService(t *testing.T) (*Service, *MemStore, *fakeSubjects) {
 	t.Helper()
 	store := NewMemStore()
-	if err := store.InsertRubric(context.Background(), Rubric{ID: "press", Version: 1, Name: "Press",
+	if err := store.InsertRubric(context.Background(), Rubric{Workspace: wsA, ID: "press", Version: 1, Name: "Press",
 		Scale: json.RawMessage(`{}`), Body: "b", CreatedBy: "prn_human01"}); err != nil {
 		t.Fatal(err)
 	}
@@ -285,12 +288,12 @@ type raceStore struct {
 	beforeInsert       func() error // a non-nil error replaces the Insert result
 }
 
-func (r *raceStore) HasSuccessor(ctx context.Context, id string) (bool, error) {
+func (r *raceStore) HasSuccessor(ctx context.Context, workspace, id string) (bool, error) {
 	if f := r.beforeHasSuccessor; f != nil {
 		r.beforeHasSuccessor = nil
 		f()
 	}
-	return r.MemStore.HasSuccessor(ctx, id)
+	return r.MemStore.HasSuccessor(ctx, workspace, id)
 }
 
 func (r *raceStore) Insert(ctx context.Context, v Verdict) (Verdict, bool, error) {

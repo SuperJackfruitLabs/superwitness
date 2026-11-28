@@ -14,17 +14,20 @@ type Scope struct {
 	Runs   int     `json:"runs"`
 }
 
-func (m *MemStore) Scopes(_ context.Context) ([]Scope, error) {
+func (m *MemStore) Scopes(_ context.Context, workspace string) ([]Scope, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	if m.Fail != nil {
 		return nil, m.Fail
 	}
+	if workspace == "" {
+		return nil, ErrNoWorkspace
+	}
 	type k struct{ source, id string }
 	found := map[k]*Scope{}
 	newest := map[k]Run{}
-	for _, r := range m.rows {
-		if r.ScopeID == nil {
+	for rk, r := range m.rows {
+		if rk.workspace != workspace || r.ScopeID == nil {
 			continue
 		}
 		key := k{r.Source, *r.ScopeID}
@@ -52,12 +55,12 @@ func (m *MemStore) Scopes(_ context.Context) ([]Scope, error) {
 	return out, nil
 }
 
-func (s *PGStore) Scopes(ctx context.Context) ([]Scope, error) {
-	if err := s.ready(); err != nil {
+func (s *PGStore) Scopes(ctx context.Context, workspace string) ([]Scope, error) {
+	if err := s.ready(workspace); err != nil {
 		return nil, err
 	}
 	rows, err := s.Pool.Query(ctx, `SELECT source, scope_id, (array_agg(scope_name ORDER BY updated_at DESC))[1], count(*)
-		FROM runs WHERE scope_id IS NOT NULL GROUP BY source, scope_id ORDER BY source, scope_id COLLATE "C"`)
+		FROM runs WHERE workspace = $1 AND scope_id IS NOT NULL GROUP BY source, scope_id ORDER BY source, scope_id COLLATE "C"`, workspace)
 	if err != nil {
 		return nil, unavailable(err)
 	}

@@ -6,8 +6,17 @@ import (
 
 	"github.com/go-chi/chi/v5"
 
+	"github.com/SuperJackfruitLabs/superwitness/internal/auth"
 	"github.com/SuperJackfruitLabs/superwitness/internal/source"
 )
+
+// workspaceOf is the workspace a request acts for: the one its verified token, or the session
+// made from one, names. Nothing the request itself says can change it. The gate has already
+// refused a caller without one.
+func workspaceOf(r *http.Request) string {
+	p, _ := auth.PrincipalFrom(r.Context())
+	return p.Tenant
+}
 
 func runRef(w http.ResponseWriter, r *http.Request) (source.RunRef, bool) {
 	ref, err := source.NewSuperpipelineRef(chi.URLParam(r, "boardId"), chi.URLParam(r, "runId"))
@@ -36,7 +45,7 @@ func (s *Server) getRun(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	doc, err := s.Ops.GetRun(r.Context(), ref)
+	doc, err := s.Ops.GetRun(r.Context(), workspaceOf(r), ref)
 	if err != nil {
 		writeError(w, err)
 		return
@@ -53,7 +62,7 @@ func (s *Server) listSpans(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	page, err := s.Ops.ListSpans(r.Context(), ref, r.URL.Query().Get("cursor"), limit)
+	page, err := s.Ops.ListSpans(r.Context(), workspaceOf(r), ref, r.URL.Query().Get("cursor"), limit)
 	if err != nil {
 		writeError(w, err)
 		return
@@ -71,7 +80,7 @@ func (s *Server) listLogs(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	q := r.URL.Query()
-	page, err := s.Ops.ListLogs(r.Context(), ref, q.Get("cursor"), q.Get("level"), limit)
+	page, err := s.Ops.ListLogs(r.Context(), workspaceOf(r), ref, q.Get("cursor"), q.Get("level"), limit)
 	if err != nil {
 		writeError(w, err)
 		return
@@ -80,7 +89,7 @@ func (s *Server) listLogs(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) byAttempt(w http.ResponseWriter, r *http.Request) {
-	ref, err := s.Ops.ResolveAttempt(r.Context(), chi.URLParam(r, "attemptId"))
+	ref, err := s.Ops.ResolveAttempt(r.Context(), workspaceOf(r), chi.URLParam(r, "attemptId"))
 	if err != nil {
 		writeError(w, err)
 		return

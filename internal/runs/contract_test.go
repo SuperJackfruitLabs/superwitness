@@ -11,6 +11,12 @@ import (
 
 func ptr[T any](v T) *T { return &v }
 
+// Two workspaces. The contract below works in wsA; isolationContract proves wsB sees none of it.
+const (
+	wsA = "org_000000000000000000aa"
+	wsB = "org_000000000000000000bb"
+)
+
 // mk builds a validated-looking run; started is minutes after t0, or none when negative.
 func mk(ref, status string, startedMin int, reported time.Time) Run {
 	r := Run{Source: "superpipeline", ExternalRef: ref, Status: status, SourceStatus: status,
@@ -46,7 +52,7 @@ func list(t *testing.T, s Store, f Filter) Page {
 	if f.Limit == 0 {
 		f.Limit = 50
 	}
-	p, err := s.List(context.Background(), f)
+	p, err := s.List(context.Background(), wsA, f)
 	if err != nil {
 		t.Fatalf("list %+v: %v", f, err)
 	}
@@ -55,7 +61,7 @@ func list(t *testing.T, s Store, f Filter) Page {
 
 func upsert(t *testing.T, s Store, now time.Time, rs ...Run) []bool {
 	t.Helper()
-	applied, err := s.Upsert(context.Background(), rs, now)
+	applied, err := s.Upsert(context.Background(), wsA, rs, now)
 	if err != nil {
 		t.Fatalf("upsert: %v", err)
 	}
@@ -203,7 +209,7 @@ func storeContract(t *testing.T, s Store, addVerdict func(verdicts.Verdict)) {
 	renamed := mk("brd_02/run_09", "running", 40, t0)
 	renamed.ScopeID, renamed.ScopeName = ptr("brd_02"), ptr("Operations")
 	upsert(t, s, now.Add(time.Hour), renamed)
-	scopes, err := s.Scopes(context.Background())
+	scopes, err := s.Scopes(context.Background(), wsA)
 	if err != nil || len(scopes) != 2 || scopes[0].ID != "brd_01" || scopes[0].Runs != 4 || *scopes[0].Name != "Press" ||
 		scopes[1].ID != "brd_02" || scopes[1].Runs != 2 || *scopes[1].Name != "Operations" {
 		t.Errorf("scopes = %+v %v", scopes, err)
@@ -215,7 +221,7 @@ func storeContract(t *testing.T, s Store, addVerdict func(verdicts.Verdict)) {
 	if got := nv(); !eq(got, []string{"brd_01/run_03", "brd_02/run_01", "brd_01/run_01"}) {
 		t.Errorf("needs_verdict before any verdict = %v", got)
 	}
-	v1 := verdicts.Verdict{ID: "vrd_1", IdempotencyKey: "k1", Kind: "review", SubjectKind: verdicts.SubjectRun, SubjectRef: ref,
+	v1 := verdicts.Verdict{Workspace: wsA, ID: "vrd_1", IdempotencyKey: "k1", Kind: "review", SubjectKind: verdicts.SubjectRun, SubjectRef: ref,
 		Judge: "prn_human01", JudgeKind: verdicts.JudgeHuman, Standard: "stage:review", Value: json.RawMessage(`{"decision":"pass"}`),
 		EvidenceRefs: json.RawMessage(`[]`), CreatedAt: t0.Add(time.Minute)}
 	addVerdict(v1)

@@ -47,6 +47,7 @@ type wiring struct {
 	logLister          source.LogLister
 	attempts           source.AttemptResolver
 	principals         auth.PrincipalLookup
+	evidence           source.EvidenceWorkspace // the workspace the sources answer for
 	authn              auth.Authenticator
 	pingers            map[string]source.Pinger
 }
@@ -73,13 +74,13 @@ const MigrateTimeout = 60 * time.Second
 // Migrate runs the verdict migrations once over the effective migrate DSN
 // (SW_MIGRATE_DATABASE_URL, else SW_DATABASE_URL). It reads no other setting.
 func Migrate(ctx context.Context, getenv func(string) string) error {
-	dsn, err := config.LoadMigrate(getenv)
+	m, err := config.LoadMigrate(getenv)
 	if err != nil {
 		return err
 	}
 	ctx, cancel := context.WithTimeout(ctx, MigrateTimeout)
 	defer cancel()
-	return verdicts.Migrate(ctx, dsn)
+	return verdicts.Migrate(ctx, m.DSN, verdicts.ExistingDataWorkspace(m.ExistingDataWorkspace))
 }
 
 // Build wires the handler, ready to serve at once. The runtime pool uses SW_DATABASE_URL only;
@@ -109,9 +110,9 @@ func Build(ctx context.Context, cfg config.Config, version string, logger *slog.
 
 	joiner := &join.Joiner{Superpipeline: w.sp, AgentPod: w.ap, Traces: w.tr, Logs: w.lg, Errors: w.er,
 		Verdicts: store, Principals: w.principals, Timeout: cfg.SourceTimeout, Observe: telemetry.SourceObserver(logger)}
-	subjects := &join.Subjects{Superpipeline: w.sp, AgentPod: w.ap, Attempts: w.attempts, Timeout: cfg.SourceTimeout}
+	subjects := &join.Subjects{Superpipeline: w.sp, AgentPod: w.ap, Attempts: w.attempts, Evidence: w.evidence, Timeout: cfg.SourceTimeout}
 	authn := bearerAuth(cfg, w)
-	ops := &api.Ops{Join: joiner, Spans: w.spans, Logs: w.logLister, Attempts: w.attempts, Timeout: cfg.SourceTimeout,
+	ops := &api.Ops{Join: joiner, Evidence: w.evidence, Spans: w.spans, Logs: w.logLister, Attempts: w.attempts, Timeout: cfg.SourceTimeout,
 		Verdicts:    &verdicts.Service{Store: store, Subjects: subjects},
 		Runs:        &runs.PGStore{Pool: pool, Ready: store.Ready}, // same database, same migration gate
 		RunSources:  cfg.RunSources,
@@ -151,7 +152,9 @@ func Build(ctx context.Context, cfg config.Config, version string, logger *slog.
 	migrated, swept := make(chan struct{}), make(chan struct{})
 	go func() {
 		defer close(migrated)
-		store.OpenWhenMigrated(mctx, func(c context.Context) error { return verdicts.Migrate(c, cfg.MigrateDSN()) },
+		store.OpenWhenMigrated(mctx, func(c context.Context) error {
+			return verdicts.Migrate(c, cfg.MigrateDSN(), verdicts.ExistingDataWorkspace(cfg.ExistingDataWorkspace))
+		},
 			migrateMinWait, migrateMaxWait, logger)
 	}()
 	go func() {
@@ -253,7 +256,8 @@ func fakeWiring() (wiring, error) {
 	}
 	return wiring{sp: d.SP, ap: d.AP, tr: d.Traces, lg: d.Logs, er: d.Errors,
 		spans: d, transcripts: d, logLister: d, attempts: d, principals: d, authn: auth.DevAuthenticator{},
-		pingers: map[string]source.Pinger{"superpipeline": d, "agentpod": d, "traces": d, "logs": d}}, nil
+		evidence: source.FixedWorkspace(auth.DevWorkspace),
+		pingers:  map[string]source.Pinger{"superpipeline": d, "agentpod": d, "traces": d, "logs": d}}, nil
 }
 
 func realWiring(cfg config.Config, hc *http.Client) (wiring, error) {
@@ -276,8 +280,11 @@ func realWiring(cfg config.Config, hc *http.Client) (wiring, error) {
 	lg := logs.New(lc)
 	return wiring{sp: sp, ap: ap, tr: tr, lg: lg, er: errsrc.New(lc),
 		spans: tr, transcripts: ap, logLister: lg, attempts: ap, principals: ap,
-		authn:   authn,
-		pingers: map[string]source.Pinger{"superpipeline": sp, "agentpod": ap, "traces": tr, "logs": lg}}, nil
+		// Superpipeline and the hub show superwitness's credential one workspace: the one its own
+		// service tokens are minted for. Both tokens come from the same credential.
+		evidence: source.EvidenceWorkspace(auth.SourceWorkspace(hubTokens)),
+		authn:    authn,
+		pingers:  map[string]source.Pinger{"superpipeline": sp, "agentpod": ap, "traces": tr, "logs": lg}}, nil
 }
 
 // identity picks the one issuer. Under the organization plane, superwitness verifies plane

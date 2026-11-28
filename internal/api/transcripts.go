@@ -81,7 +81,7 @@ func (o *Ops) getTranscript(ctx context.Context, c Caller, req TranscriptRequest
 	if err := mayReadTranscripts(c); err != nil {
 		return nil, err
 	}
-	a, err := o.transcriptAttempt(ctx, req.Ref, req.AttemptID)
+	a, err := o.transcriptAttempt(ctx, c.Principal.Tenant, req.Ref, req.AttemptID)
 	if err != nil {
 		return nil, err
 	}
@@ -113,7 +113,7 @@ func (o *Ops) getTranscriptItem(ctx context.Context, c Caller, req TranscriptIte
 	if err := mayReadTranscripts(c); err != nil {
 		return nil, err
 	}
-	a, err := o.transcriptAttempt(ctx, req.Ref, req.AttemptID)
+	a, err := o.transcriptAttempt(ctx, c.Principal.Tenant, req.Ref, req.AttemptID)
 	if err != nil {
 		return nil, err
 	}
@@ -161,9 +161,18 @@ func mayReadTranscripts(c Caller) error {
 }
 
 // transcriptAttempt finds the attempt in the run's hub ledger: the named one, or the only one.
-func (o *Ops) transcriptAttempt(ctx context.Context, ref source.RunRef, id string) (source.LedgerAttempt, error) {
+// The hub's ledger is one workspace's; for a caller of any other the run has no attempts, as for
+// a run the hub does not know.
+func (o *Ops) transcriptAttempt(ctx context.Context, workspace string, ref source.RunRef, id string) (source.LedgerAttempt, error) {
 	if id != "" && !source.ValidAttemptID(id) {
 		return source.LedgerAttempt{}, badRequest("invalid_attempt_id", "an attempt id is attempt_<id>")
+	}
+	shown, err := o.showsEvidence(ctx, workspace)
+	if err != nil {
+		return source.LedgerAttempt{}, err
+	}
+	if !shown {
+		return source.LedgerAttempt{}, attemptNotFound(ref, id)
 	}
 	cctx, cancel := context.WithTimeout(ctx, o.timeout())
 	defer cancel()

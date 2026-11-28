@@ -30,7 +30,7 @@ func gateServer(t *testing.T) (http.Handler, *Principal, *bool) {
 	t.Helper()
 	var seen Principal
 	var via bool
-	g := Gate{Bearer: DevAuthenticator{}, Sessions: sessions{"good": {ID: "prn_human01", Kind: KindHuman}},
+	g := Gate{Bearer: DevAuthenticator{}, Sessions: sessions{"good": {ID: "prn_human01", Kind: KindHuman, Tenant: DevWorkspace}},
 		Cookie: "sw_session", Origin: origin}
 	return g.Middleware(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		seen, _ = PrincipalFrom(r.Context())
@@ -139,7 +139,7 @@ func TestPublicOrigin(t *testing.T) {
 }
 
 func TestNewGateRefusesSessionsWithoutAnOrigin(t *testing.T) {
-	ss := sessions{"good": {ID: "prn_human01", Kind: KindHuman}}
+	ss := sessions{"good": {ID: "prn_human01", Kind: KindHuman, Tenant: DevWorkspace}}
 	if _, err := NewGate(DevAuthenticator{}, ss, "sw_session", ""); err == nil {
 		t.Error("sessions with no public URL: no error")
 	}
@@ -158,7 +158,7 @@ func TestNewGateRefusesSessionsWithoutAnOrigin(t *testing.T) {
 func TestGateWithAnEmptyOriginRefusesEverySessionWrite(t *testing.T) {
 	// A Gate built by hand with no Origin must not let a session write through just because the
 	// request carries no Origin header either.
-	g := Gate{Bearer: DevAuthenticator{}, Sessions: sessions{"good": {ID: "prn_human01", Kind: KindHuman}}, Cookie: "sw_session"}
+	g := Gate{Bearer: DevAuthenticator{}, Sessions: sessions{"good": {ID: "prn_human01", Kind: KindHuman, Tenant: DevWorkspace}}, Cookie: "sw_session"}
 	h := g.Middleware(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(204) }))
 	if rec := send(h, "POST", "", "good", ""); rec.Code != 403 || !strings.Contains(rec.Body.String(), "origin_mismatch") {
 		t.Errorf("session write, empty Origin on both sides: %d %s", rec.Code, rec.Body.String())

@@ -55,6 +55,8 @@ TS_IP=$(tailscale ip -4 2>/dev/null | head -1) || TS_IP=""
 health_url=http://$TS_IP:8790/health
 issuer=$(env_get SW_ORG_PLANE_ISSUER)
 migrate_url=$(env_get SW_MIGRATE_DATABASE_URL)
+# Read once, by the migration that gives existing rows a workspace; empty when not set.
+existing_workspace=$(env_get SW_EXISTING_DATA_WORKSPACE)
 [ -n "$issuer" ] && [ -n "$migrate_url" ] || { echo "release: SW_ORG_PLANE_ISSUER or SW_MIGRATE_DATABASE_URL missing from $ENV_FILE" >&2; exit 1; }
 
 # The service runs as `superwitness` and must reach the binary: traverse-only on the base,
@@ -129,10 +131,12 @@ rollback() {
 trap 'rollback "line $LINENO exited $?"' ERR
 
 log "migrate"
-# With SW_MIGRATE_DATABASE_URL alone in its environment, exported rather than on a command line.
+# With SW_MIGRATE_DATABASE_URL (and, when set, SW_EXISTING_DATA_WORKSPACE) alone in its
+# environment, exported rather than on a command line.
 (
   while read -r v; do unset "$v" 2>/dev/null || true; done < <(compgen -e)
   export SW_MIGRATE_DATABASE_URL="$migrate_url"
+  if [ -n "$existing_workspace" ]; then export SW_EXISTING_DATA_WORKSPACE="$existing_workspace"; fi
   exec "$dir/superwitness" migrate
 )
 

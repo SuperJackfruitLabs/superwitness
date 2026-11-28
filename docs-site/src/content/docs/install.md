@@ -234,7 +234,19 @@ delete them, and cannot create tables. Nothing is granted through `ALTER DEFAULT
 a later migration that adds a table needs a grant of its own.
 
 When upgrading, run `superwitness migrate`, then, as the owner, only the grants your starting
-version lacks:
+version lacks.
+
+Upgrading from v0.0.14 or earlier needs one decision first. Every run, verdict and rubric now
+belongs to one workspace, and the migration that adds that column will not guess whose your
+existing rows are. If the database holds any, set `SW_EXISTING_DATA_WORKSPACE` to the id of the
+workspace that owns them (under the organization plane, its `org_` id; otherwise the hub's
+tenant id) where `superwitness migrate` reads its settings, and in the service's settings too if
+`serve` runs the migrations. Without it the migration fails, saying how many rows it found, and
+changes nothing; `serve` then keeps answering 503 `store_unavailable` for verdicts and the run
+registry until it is set. The setting is read once and can be removed after the migration. An
+empty database needs nothing. A binary older than this one cannot write to the migrated schema.
+
+The grants by starting version:
 
 - From 0.0.2: `GRANT SELECT, INSERT, UPDATE, DELETE ON TABLE sessions TO superwitness_app;`.
 - From 0.0.1: both `GRANT SELECT, INSERT, UPDATE ON TABLE runs TO superwitness_app;` (added in
@@ -278,6 +290,7 @@ attention.
 
 With `SW_FAKE_SOURCES=1`, SuperWitness serves one development run, `brd_01/run_01`, from built-in
 fixtures, and accepts development tokens of the form `dev:<principal>:<human|agent|service>`.
+Those tokens and that run all belong to one workspace, `dev`.
 Because it accepts those, it refuses to listen on anything but loopback, and it needs only a
 database:
 

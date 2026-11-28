@@ -149,7 +149,7 @@ light and dark, at 1440 and 390 px wide (the file's header lists its options).
 | Who am I, verdict history, scopes | `GET /v1/me`, `GET /v1/verdicts?subject_kind=&subject_ref=`, `GET /v1/scopes` |
 | Health | `GET /health` (no auth; always 200 while alive, per-source status in the body) |
 
-Rubrics are append-only: `superwitness rubric-add -id press -version 1 -name Press -scale '{"min":0,"max":1}' -body-file press.md -created-by prn_…`.
+Rubrics are append-only: `superwitness rubric-add -workspace org_… -id press -version 1 -name Press -scale '{"min":0,"max":1}' -body-file press.md -created-by prn_…`.
 
 ## Deploying
 

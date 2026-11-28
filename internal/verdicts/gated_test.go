@@ -22,10 +22,10 @@ func TestGatedIsUnavailableUntilOpen(t *testing.T) {
 	if _, _, err := g.Insert(ctx, verdict("vrd_a", "k", nil, time.Now())); !errors.Is(err, ErrUnavailable) {
 		t.Errorf("Insert before open: %v", err)
 	}
-	if _, err := g.ListCurrent(ctx, nil); !errors.Is(err, ErrUnavailable) {
+	if _, err := g.ListCurrent(ctx, wsA, nil); !errors.Is(err, ErrUnavailable) {
 		t.Errorf("ListCurrent before open: %v", err)
 	}
-	if _, err := g.GetByKey(ctx, "k"); !errors.Is(err, ErrUnavailable) {
+	if _, err := g.GetByKey(ctx, wsA, "k"); !errors.Is(err, ErrUnavailable) {
 		t.Errorf("GetByKey before open: %v", err)
 	}
 	if st := g.Ping(ctx); st != source.StatusUnavailable {

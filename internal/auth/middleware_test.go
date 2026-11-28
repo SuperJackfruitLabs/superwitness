@@ -2,6 +2,7 @@ package auth
 
 import (
 	"context"
+	"encoding/base64"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -77,7 +78,7 @@ func (notEnabled) Verify(context.Context, string) (Principal, error) {
 
 func TestMiddlewareAnswersProductNotEnabled(t *testing.T) {
 	h := Middleware(notEnabled{})(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(204) }))
-	req := httptest.NewRequest("GET", "/v1/x", nil)
+	req := httptest.NewRequestWithContext(t.Context(), "GET", "/v1/x", nil)
 	req.Header.Set("Authorization", "Bearer anything")
 	rec := httptest.NewRecorder()
 	h.ServeHTTP(rec, req)
@@ -86,5 +87,66 @@ func TestMiddlewareAnswersProductNotEnabled(t *testing.T) {
 	}
 	if got := strings.TrimSpace(rec.Body.String()); got != `{"error":"product_not_enabled","org":"org_01"}` {
 		t.Errorf("body = %s; want the contract's exact shape", got)
+	}
+}
+
+type fixedPrincipal Principal
+
+func (p fixedPrincipal) Verify(context.Context, string) (Principal, error) { return Principal(p), nil }
+
+// Every record belongs to the caller's workspace, so a verified token that names none is refused.
+func TestMiddlewareRefusesATokenWithNoWorkspace(t *testing.T) {
+	reached := false
+	next := http.HandlerFunc(func(http.ResponseWriter, *http.Request) { reached = true })
+	req := httptest.NewRequestWithContext(t.Context(), "GET", "/v1/x", nil)
+	req.Header.Set("Authorization", "Bearer anything")
+	rec := httptest.NewRecorder()
+	Middleware(fixedPrincipal{ID: "prn_human01", Kind: KindHuman})(next).ServeHTTP(rec, req)
+	if rec.Code != 401 || reached {
+		t.Errorf("no workspace: %d, handler reached=%v; want 401 and not reached", rec.Code, reached)
+	}
+	rec = httptest.NewRecorder()
+	Middleware(fixedPrincipal{ID: "prn_human01", Kind: KindHuman, Tenant: "org_000000000000000000aa"})(next).ServeHTTP(rec, req)
+	if rec.Code != 200 || !reached {
+		t.Errorf("with a workspace: %d, handler reached=%v", rec.Code, reached)
+	}
+}
+
+func TestGateRefusesASessionWithNoWorkspace(t *testing.T) {
+	reached := false
+	g := Gate{Bearer: DevAuthenticator{}, Sessions: sessions{"nowhere": {ID: "prn_human01", Kind: KindHuman}}, Cookie: "sw_session", Origin: origin}
+	h := g.Middleware(http.HandlerFunc(func(http.ResponseWriter, *http.Request) { reached = true }))
+	if rec := send(h, "GET", "", "nowhere", ""); rec.Code != 401 || reached {
+		t.Errorf("a session with no workspace: %d, handler reached=%v; want 401 and not reached", rec.Code, reached)
+	}
+}
+
+func TestOwnWorkspace(t *testing.T) {
+	jwt := func(payload string) string {
+		return "eyJhbGciOiJFZERTQSJ9." + base64.RawURLEncoding.EncodeToString([]byte(payload)) + ".c2ln"
+	}
+	for name, c := range map[string]struct{ token, want string }{
+		"plane org":          {jwt(`{"org":"org_000000000000000000aa","sub":"prn_x"}`), "org_000000000000000000aa"},
+		"hub tenant":         {jwt(`{"tenant":"fleet_01"}`), "fleet_01"},
+		"org wins":           {jwt(`{"org":"org_000000000000000000aa","tenant":"fleet_01"}`), "org_000000000000000000aa"},
+		"no workspace":       {jwt(`{"sub":"prn_x"}`), ""},
+		"org not a string":   {jwt(`{"org":7}`), ""},
+		"not a JWT":          {"svc-token", ""},
+		"payload not JSON":   {"a." + base64.RawURLEncoding.EncodeToString([]byte("nope")) + ".c", ""},
+		"payload not b64":    {"a.!!!.c", ""},
+		"payload not object": {jwt(`["org"]`), ""},
+	} {
+		got, err := OwnWorkspace(c.token)
+		if got != c.want || (c.want == "") != (err != nil) {
+			t.Errorf("%s: %q %v; want %q", name, got, err, c.want)
+		}
+	}
+	// SourceWorkspace reads the token source's current token, and fails with it.
+	ts := &StaticTokenSource{Value: jwt(`{"org":"org_000000000000000000aa"}`)}
+	if ws, err := SourceWorkspace(ts)(t.Context()); err != nil || ws != "org_000000000000000000aa" {
+		t.Errorf("SourceWorkspace: %q %v", ws, err)
+	}
+	if ws, err := SourceWorkspace(&StaticTokenSource{Err: ErrTokenRejected})(t.Context()); err == nil || ws != "" {
+		t.Errorf("SourceWorkspace with no token: %q %v; want an error", ws, err)
 	}
 }

@@ -31,26 +31,29 @@ var (
 )
 
 type Config struct {
-	Listen              string
-	PublicURL           string // the audience caller tokens must carry
-	DatabaseURL         string // the runtime role: never the table owner
-	MigrateDatabaseURL  string // the owner role, for migrations only; empty means DatabaseURL
-	SuperpipelineURL    string
-	HubURL              string
-	HubClientID         string // the svc_… service credential id
-	HubClientSecretFile string
-	TracesURL           string
-	TracesTokenFile     string
-	LogsURL             string
-	LogsTokenFile       string
-	SourceTimeout       time.Duration
-	OTLPEndpoint        string
-	FakeSources         bool
-	RunSources          map[string]string // SW_RUN_SOURCES: reporting principal (prn_…) → the one source it may report for
-	AppClientID         string            // SW_APP_CLIENT_ID: the hub OAuth client browsers sign in through
-	AllowedPrincipals   []string          // SW_ALLOWED_PRINCIPALS: who may sign in; empty turns sign-in off
-	SessionSecretFile   string            // SW_SESSION_SECRET_FILE: 32+ bytes that key the login cookie
-	TrustedProxies      []netip.Prefix    // SW_TRUSTED_PROXIES; nil means this host's own addresses
+	Listen             string
+	PublicURL          string // the audience caller tokens must carry
+	DatabaseURL        string // the runtime role: never the table owner
+	MigrateDatabaseURL string // the owner role, for migrations only; empty means DatabaseURL
+	// ExistingDataWorkspace (SW_EXISTING_DATA_WORKSPACE) is read once, by the migration that
+	// gives every row a workspace: the workspace that owns the rows recorded before it.
+	ExistingDataWorkspace string
+	SuperpipelineURL      string
+	HubURL                string
+	HubClientID           string // the svc_… service credential id
+	HubClientSecretFile   string
+	TracesURL             string
+	TracesTokenFile       string
+	LogsURL               string
+	LogsTokenFile         string
+	SourceTimeout         time.Duration
+	OTLPEndpoint          string
+	FakeSources           bool
+	RunSources            map[string]string // SW_RUN_SOURCES: reporting principal (prn_…) → the one source it may report for
+	AppClientID           string            // SW_APP_CLIENT_ID: the hub OAuth client browsers sign in through
+	AllowedPrincipals     []string          // SW_ALLOWED_PRINCIPALS: who may sign in; empty turns sign-in off
+	SessionSecretFile     string            // SW_SESSION_SECRET_FILE: 32+ bytes that key the login cookie
+	TrustedProxies        []netip.Prefix    // SW_TRUSTED_PROXIES; nil means this host's own addresses
 
 	SuperpipelineAudience string // optional exact registered resource; defaults to SuperpipelineURL
 	HubAudience           string // optional exact registered resource; defaults to HubURL
@@ -72,20 +75,21 @@ func (c Config) AppEnabled() bool { return len(c.AllowedPrincipals) > 0 }
 
 func Load(getenv func(string) string) (Config, error) {
 	c := Config{
-		Listen:              strings.TrimSpace(getenv("SW_LISTEN")),
-		PublicURL:           trimURL(getenv("SW_PUBLIC_URL")),
-		DatabaseURL:         strings.TrimSpace(getenv("SW_DATABASE_URL")),
-		MigrateDatabaseURL:  strings.TrimSpace(getenv("SW_MIGRATE_DATABASE_URL")),
-		SuperpipelineURL:    trimURL(getenv("SW_SUPERPIPELINE_URL")),
-		HubURL:              trimURL(getenv("SW_HUB_URL")),
-		HubClientID:         strings.TrimSpace(getenv("SW_HUB_CLIENT_ID")),
-		HubClientSecretFile: strings.TrimSpace(getenv("SW_HUB_CLIENT_SECRET_FILE")),
-		TracesURL:           trimURL(getenv("SW_TRACES_URL")),
-		TracesTokenFile:     strings.TrimSpace(getenv("SW_TRACES_TOKEN_FILE")),
-		LogsURL:             trimURL(getenv("SW_LOGS_URL")),
-		LogsTokenFile:       strings.TrimSpace(getenv("SW_LOGS_TOKEN_FILE")),
-		OTLPEndpoint:        trimURL(getenv("SW_OTLP_ENDPOINT")),
-		SourceTimeout:       DefaultSourceTimeout,
+		Listen:                strings.TrimSpace(getenv("SW_LISTEN")),
+		PublicURL:             trimURL(getenv("SW_PUBLIC_URL")),
+		DatabaseURL:           strings.TrimSpace(getenv("SW_DATABASE_URL")),
+		MigrateDatabaseURL:    strings.TrimSpace(getenv("SW_MIGRATE_DATABASE_URL")),
+		ExistingDataWorkspace: strings.TrimSpace(getenv("SW_EXISTING_DATA_WORKSPACE")),
+		SuperpipelineURL:      trimURL(getenv("SW_SUPERPIPELINE_URL")),
+		HubURL:                trimURL(getenv("SW_HUB_URL")),
+		HubClientID:           strings.TrimSpace(getenv("SW_HUB_CLIENT_ID")),
+		HubClientSecretFile:   strings.TrimSpace(getenv("SW_HUB_CLIENT_SECRET_FILE")),
+		TracesURL:             trimURL(getenv("SW_TRACES_URL")),
+		TracesTokenFile:       strings.TrimSpace(getenv("SW_TRACES_TOKEN_FILE")),
+		LogsURL:               trimURL(getenv("SW_LOGS_URL")),
+		LogsTokenFile:         strings.TrimSpace(getenv("SW_LOGS_TOKEN_FILE")),
+		OTLPEndpoint:          trimURL(getenv("SW_OTLP_ENDPOINT")),
+		SourceTimeout:         DefaultSourceTimeout,
 	}
 	c.SuperpipelineAudience = getenv("SW_SUPERPIPELINE_AUDIENCE")
 	c.HubAudience = getenv("SW_HUB_AUDIENCE")
@@ -244,16 +248,26 @@ func (c Config) MigrateDSN() string {
 	return c.DatabaseURL
 }
 
-// LoadMigrate reads only what `superwitness migrate` needs: the effective migrate DSN.
-func LoadMigrate(getenv func(string) string) (string, error) {
+// MigrateSettings is what `superwitness migrate` reads.
+type MigrateSettings struct {
+	DSN string // the effective migrate DSN
+	// ExistingDataWorkspace is SW_EXISTING_DATA_WORKSPACE: needed once, when the database already
+	// holds rows and the migration that gives every row a workspace has not run yet.
+	ExistingDataWorkspace string
+}
+
+// LoadMigrate reads only what `superwitness migrate` needs: the effective migrate DSN, and the
+// workspace that owns rows recorded before workspaces, when one is named.
+func LoadMigrate(getenv func(string) string) (MigrateSettings, error) {
 	c := Config{
 		DatabaseURL:        strings.TrimSpace(getenv("SW_DATABASE_URL")),
 		MigrateDatabaseURL: strings.TrimSpace(getenv("SW_MIGRATE_DATABASE_URL")),
 	}
-	if dsn := c.MigrateDSN(); dsn != "" {
-		return dsn, nil
+	m := MigrateSettings{DSN: c.MigrateDSN(), ExistingDataWorkspace: strings.TrimSpace(getenv("SW_EXISTING_DATA_WORKSPACE"))}
+	if m.DSN == "" {
+		return MigrateSettings{}, ErrNoMigrateDSN
 	}
-	return "", ErrNoMigrateDSN
+	return m, nil
 }
 
 // ErrNoMigrateDSN means neither SW_MIGRATE_DATABASE_URL nor SW_DATABASE_URL is set.

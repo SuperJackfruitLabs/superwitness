@@ -50,8 +50,9 @@ func rubricsDown() *APIError {
 		Message: "the verdict store is unavailable; retry", Retryable: true}
 }
 
-func (o *Ops) ListRubrics(ctx context.Context) ([]RubricView, error) {
-	rs, err := o.Rubrics.ListRubrics(ctx)
+// ListRubrics lists workspace's rubrics.
+func (o *Ops) ListRubrics(ctx context.Context, workspace string) ([]RubricView, error) {
+	rs, err := o.Rubrics.ListRubrics(ctx, workspace)
 	if err != nil {
 		return nil, rubricsDown()
 	}
@@ -62,12 +63,13 @@ func (o *Ops) ListRubrics(ctx context.Context) ([]RubricView, error) {
 	return out, nil
 }
 
-func (o *Ops) GetRubric(ctx context.Context, id, version string) (RubricView, error) {
+// GetRubric reads one of workspace's rubrics. Another workspace's rubric is rubric_not_found.
+func (o *Ops) GetRubric(ctx context.Context, workspace, id, version string) (RubricView, error) {
 	if !rubricID.MatchString(id) || !rubricVersion.MatchString(version) {
 		return RubricView{}, badRequest("invalid_rubric_ref", "a rubric is /v1/rubrics/<id>/<version>: id of letters, digits, _, . and -, version 1 or more")
 	}
 	n, _ := strconv.Atoi(version)
-	r, err := o.Rubrics.GetRubric(ctx, id, n)
+	r, err := o.Rubrics.GetRubric(ctx, workspace, id, n)
 	switch {
 	case errors.Is(err, verdicts.ErrRubricNotFound):
 		return RubricView{}, &APIError{Status: http.StatusNotFound, Code: "rubric_not_found", Message: fmt.Sprintf("no rubric %s version %d", id, n)}
@@ -78,7 +80,7 @@ func (o *Ops) GetRubric(ctx context.Context, id, version string) (RubricView, er
 }
 
 func (s *Server) listRubrics(w http.ResponseWriter, r *http.Request) {
-	rs, err := s.Ops.ListRubrics(r.Context())
+	rs, err := s.Ops.ListRubrics(r.Context(), workspaceOf(r))
 	if err != nil {
 		writeError(w, err)
 		return
@@ -87,7 +89,7 @@ func (s *Server) listRubrics(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) getRubric(w http.ResponseWriter, r *http.Request) {
-	v, err := s.Ops.GetRubric(r.Context(), chi.URLParam(r, "id"), chi.URLParam(r, "version"))
+	v, err := s.Ops.GetRubric(r.Context(), workspaceOf(r), chi.URLParam(r, "id"), chi.URLParam(r, "version"))
 	if err != nil {
 		writeError(w, err)
 		return

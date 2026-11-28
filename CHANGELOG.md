@@ -7,6 +7,33 @@ and the release notes quote that section.
 
 ## Unreleased
 
+### Security
+
+- **Workspaces are kept apart.** Every run, verdict and rubric now belongs to one workspace, taken
+  from the caller's verified token (`org` under the organization plane, `tenant` otherwise) and
+  from nothing in the request. Every `/v1` route and MCP tool reads and writes the caller's own
+  workspace only, in the queries themselves; what belongs to another workspace answers exactly as
+  something that does not exist. Before this, any caller admitted to a deployment could read
+  every workspace's runs, spans, logs and verdicts, and record verdicts on them.
+- Run documents, spans, logs, transcripts and the by-attempt lookup are shown only to the
+  workspace SuperWitness's own service credential belongs to, the one SuperPipeline and the hub
+  answer it for. Spans and logs are now 404 `run_not_found` for a run neither of them knows
+  (they were an empty page), and 503 when neither can say.
+- A token or session that names no workspace is refused (401).
+
+### Changed
+
+- **Upgrading needs one setting when the database holds rows:** `SW_EXISTING_DATA_WORKSPACE`, the
+  id of the workspace that owns everything recorded so far. The migration that adds the
+  `workspace` column refuses to guess: without the setting it fails, naming it, and changes
+  nothing. It is read once. A v0.0.14 binary cannot write to the migrated schema.
+- `runs`, `verdicts` and `rubrics` gain a `workspace` column (NOT NULL, leading every key and
+  index). An idempotency key, a rubric id and version, and a run's `source` and `external_ref`
+  are unique per workspace, and a verdict can supersede only a verdict of its own workspace.
+- `superwitness rubric-add` takes a required `-workspace`.
+- `deploy/release.sh` passes `SW_EXISTING_DATA_WORKSPACE` from the settings file to `migrate`.
+- In fake mode the development tokens and the built-in run belong to the workspace `dev`.
+
 ## v0.0.14 — 2026-11-24
 
 ### Changed
