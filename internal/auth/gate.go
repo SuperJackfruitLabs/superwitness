@@ -103,7 +103,7 @@ func (g Gate) Middleware(next http.Handler) http.Handler {
 			w.Header().Set("Retry-After", "5")
 			writeAuthError(w, http.StatusServiceUnavailable, "store_unavailable", "the session store is unavailable; retry")
 			return
-		case err != nil:
+		case err != nil, p.Tenant == "": // a session with no workspace acts for nobody
 			unauthorized(w, "the session has ended; sign in again")
 			return
 		}

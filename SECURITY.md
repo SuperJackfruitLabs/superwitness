@@ -29,6 +29,9 @@ The most sensitive parts of superwitness are these:
 
 - **Verifying hub-issued tokens.** That covers audience, signature, expiry and
   key refresh.
+- **Keeping workspaces apart.** Every run, verdict and rubric belongs to the
+  workspace its verified token names, and no read or write reaches another
+  workspace's, or reveals that it exists.
 - **The verdict store's append-only guarantees.** That covers the database
   triggers and the separate migration and runtime roles.
 - **Keeping prompt, message and tool content out of telemetry.**

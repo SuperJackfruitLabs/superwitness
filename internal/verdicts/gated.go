@@ -38,39 +38,39 @@ func (g *Gated) Insert(ctx context.Context, v Verdict) (Verdict, bool, error) {
 	return g.Inner.Insert(ctx, v)
 }
 
-func (g *Gated) GetByKey(ctx context.Context, key string) (Verdict, error) {
+func (g *Gated) GetByKey(ctx context.Context, workspace, key string) (Verdict, error) {
 	if !g.Ready() {
 		return Verdict{}, ErrUnavailable
 	}
-	return g.Inner.GetByKey(ctx, key)
+	return g.Inner.GetByKey(ctx, workspace, key)
 }
 
-func (g *Gated) Get(ctx context.Context, id string) (Verdict, error) {
+func (g *Gated) Get(ctx context.Context, workspace, id string) (Verdict, error) {
 	if !g.Ready() {
 		return Verdict{}, ErrUnavailable
 	}
-	return g.Inner.Get(ctx, id)
+	return g.Inner.Get(ctx, workspace, id)
 }
 
-func (g *Gated) HasSuccessor(ctx context.Context, id string) (bool, error) {
+func (g *Gated) HasSuccessor(ctx context.Context, workspace, id string) (bool, error) {
 	if !g.Ready() {
 		return false, ErrUnavailable
 	}
-	return g.Inner.HasSuccessor(ctx, id)
+	return g.Inner.HasSuccessor(ctx, workspace, id)
 }
 
-func (g *Gated) ListCurrent(ctx context.Context, subjects []SubjectKey) ([]Verdict, error) {
+func (g *Gated) ListCurrent(ctx context.Context, workspace string, subjects []SubjectKey) ([]Verdict, error) {
 	if !g.Ready() {
 		return nil, ErrUnavailable
 	}
-	return g.Inner.ListCurrent(ctx, subjects)
+	return g.Inner.ListCurrent(ctx, workspace, subjects)
 }
 
-func (g *Gated) RubricExists(ctx context.Context, id string, version int) (bool, error) {
+func (g *Gated) RubricExists(ctx context.Context, workspace, id string, version int) (bool, error) {
 	if !g.Ready() {
 		return false, ErrUnavailable
 	}
-	return g.Inner.RubricExists(ctx, id, version)
+	return g.Inner.RubricExists(ctx, workspace, id, version)
 }
 
 func (g *Gated) InsertRubric(ctx context.Context, r Rubric) error {

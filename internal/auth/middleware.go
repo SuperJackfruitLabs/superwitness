@@ -32,7 +32,8 @@ func Middleware(a Authenticator) func(http.Handler) http.Handler {
 				WriteNotEnabled(w, ne.Org)
 				return
 			}
-			if err != nil {
+			// Every record belongs to the caller's workspace, so a caller without one is not admitted.
+			if err != nil || p.Tenant == "" {
 				unauthorized(w, "the bearer token is not valid for this service")
 				return
 			}
@@ -70,6 +71,9 @@ func writeAuthError(w http.ResponseWriter, status int, code, msg string) {
 // it, and config refuses that mode on a non-loopback listen address.
 type DevAuthenticator struct{}
 
+// DevWorkspace is the one workspace development tokens and the fake sources belong to.
+const DevWorkspace = "dev"
+
 func (DevAuthenticator) Verify(_ context.Context, tok string) (Principal, error) {
 	parts := strings.SplitN(tok, ":", 4)
 	if len(parts) < 3 || parts[0] != "dev" || parts[1] == "" {
@@ -79,7 +83,7 @@ func (DevAuthenticator) Verify(_ context.Context, tok string) (Principal, error)
 	if k != KindHuman && k != KindAgent && k != KindService {
 		return Principal{}, ErrUnauthenticated
 	}
-	p := Principal{ID: parts[1], Kind: k, Tenant: "dev"}
+	p := Principal{ID: parts[1], Kind: k, Tenant: DevWorkspace}
 	if len(parts) == 4 {
 		p.Scopes = strings.Split(parts[3], ",")
 		if slices.Contains(p.Scopes, "") {

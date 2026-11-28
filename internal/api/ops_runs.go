@@ -24,8 +24,10 @@ func registryDown() *APIError {
 		Message: "the run registry is unavailable; retry", Retryable: true}
 }
 
-// ReportRuns records a validated batch for a reporter. Each report must be for the one source
-// SW_RUN_SOURCES binds the caller to; the first that is not refuses the whole batch.
+// ReportRuns records a validated batch for a reporter, in the reporter's own workspace: the one
+// its token names. A report cannot say which workspace it is for, so it can neither create nor
+// change another workspace's run. Each report must be for the one source SW_RUN_SOURCES binds the
+// caller to; the first that is not refuses the whole batch.
 func (o *Ops) ReportRuns(ctx context.Context, caller auth.Principal, batch []runs.Run) ([]ReportResult, error) {
 	bound, ok := o.RunSources[caller.ID]
 	for i, r := range batch {
@@ -38,7 +40,7 @@ func (o *Ops) ReportRuns(ctx context.Context, caller auth.Principal, batch []run
 			return nil, &APIError{Status: http.StatusForbidden, Code: "source_not_allowed", Message: msg, Index: &idx}
 		}
 	}
-	applied, err := o.Runs.Upsert(ctx, batch, o.now())
+	applied, err := o.Runs.Upsert(ctx, caller.Tenant, batch, o.now())
 	if errors.Is(err, runs.ErrUnavailable) {
 		return nil, registryDown()
 	}
@@ -78,7 +80,8 @@ type RunPage struct {
 	Counts     map[string]int `json:"counts"`      // every status, for the filter without status
 }
 
-func (o *Ops) ListRuns(ctx context.Context, q RunQuery) (RunPage, error) {
+// ListRuns lists workspace's runs: the ones its own reporters reported.
+func (o *Ops) ListRuns(ctx context.Context, workspace string, q RunQuery) (RunPage, error) {
 	f := runs.Filter{Source: q.Source, ScopeID: q.Scope, Executor: q.Executor, StageKey: q.StageKey, NeedsVerdict: q.NeedsVerdict}
 	if q.Source != "" && !sourceFilter.MatchString(q.Source) {
 		return RunPage{}, badRequest("invalid_source", "source is lowercase letters, digits and -, starting with a letter")
@@ -109,7 +112,7 @@ func (o *Ops) ListRuns(ctx context.Context, q RunQuery) (RunPage, error) {
 	default:
 		f.Limit = q.Limit
 	}
-	p, err := o.Runs.List(ctx, f)
+	p, err := o.Runs.List(ctx, workspace, f)
 	if errors.Is(err, runs.ErrUnavailable) {
 		return RunPage{}, registryDown()
 	}

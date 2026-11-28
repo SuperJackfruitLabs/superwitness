@@ -6,6 +6,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/SuperJackfruitLabs/superwitness/internal/auth"
 	"github.com/SuperJackfruitLabs/superwitness/internal/verdicts"
 )
 
@@ -17,6 +18,7 @@ func TestRubricRoutes(t *testing.T) {
 		{ID: "press", Version: 2, Name: "Press", Scale: json.RawMessage(`{"kind":"decision","options":["pass","fail"]}`), Body: "Pass or fail.", CreatedBy: "prn_human01", CreatedAt: at},
 		{ID: "odd", Version: 1, Name: "Odd", Scale: json.RawMessage(`{"stars":5}`), Body: "?", CreatedBy: "prn_human01", CreatedAt: at},
 	} {
+		rb.Workspace = auth.DevWorkspace
 		if err := r.store.InsertRubric(t.Context(), rb); err != nil {
 			t.Fatal(err)
 		}

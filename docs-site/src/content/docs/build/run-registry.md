@@ -159,7 +159,9 @@ the run when it has not started, then by `source` and `external_ref`.
 
 Errors: 400 `invalid_source`, `invalid_status`, `invalid_time`, `invalid_cursor`, `invalid_limit`
 or `invalid_needs_verdict`, and 503 `store_unavailable`. Any principal whose token carries
-SuperWitness's audience may list runs, as with every other read.
+SuperWitness's audience may list runs, and lists its own workspace's: the runs reported by
+reporters whose tokens name the same workspace as the caller's. Another workspace's runs are not
+listed, counted or reachable by a cursor.
 
 The MCP tool `list_runs` takes the same filters as arguments (`status` as a list) and answers the
 same body ([MCP tools](/build/mcp/)). Follow `next_cursor` and you can walk the matching history in its documented order, while `counts`

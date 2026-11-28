@@ -16,8 +16,9 @@ const DefaultTimeout = 2 * time.Second
 
 var ErrRunNotFound = errors.New("run not found")
 
+// VerdictReader reads the verdicts one workspace holds on the subjects.
 type VerdictReader interface {
-	ListCurrent(ctx context.Context, subjects []verdicts.SubjectKey) ([]verdicts.Verdict, error)
+	ListCurrent(ctx context.Context, workspace string, subjects []verdicts.SubjectKey) ([]verdicts.Verdict, error)
 }
 
 type Joiner struct {
@@ -84,7 +85,31 @@ func (j *Joiner) fetch(ctx context.Context, name source.Name, s source.Source, r
 	return r
 }
 
-func (j *Joiner) Build(ctx context.Context, ref source.RunRef) (RunDocument, error) {
+// Known reports whether superpipeline or the hub knows the run. Both answer for one workspace
+// only, so a run they know is that workspace's; traces and logs are matched by run id alone and
+// are read only for a run known here. A run neither knows is not known, with status ok. When it
+// could not be said (one did not answer, and the other did not know the run), it is not known
+// either, with the status and name of the source that failed.
+func (j *Joiner) Known(ctx context.Context, ref source.RunRef) (known bool, st source.SourceStatus, name source.Name) {
+	var sp, ap fetched
+	var wg sync.WaitGroup
+	wg.Go(func() { sp = fetchWithTimeout(ctx, j.Superpipeline, ref, j.timeout()) })
+	wg.Go(func() { ap = fetchWithTimeout(ctx, j.AgentPod, ref, j.timeout()) })
+	wg.Wait()
+	switch {
+	case sp.status == source.StatusOK || ap.status == source.StatusOK:
+		return true, source.StatusOK, ""
+	case sp.status == source.StatusNotFound && ap.status == source.StatusNotFound:
+		return false, source.StatusOK, ""
+	case sp.status != source.StatusNotFound:
+		return false, sp.status, source.Superpipeline
+	}
+	return false, ap.status, source.AgentPod
+}
+
+// Build joins what the sources hold on the run with the verdicts workspace recorded on it. The
+// caller has already established that the sources answer for workspace.
+func (j *Joiner) Build(ctx context.Context, workspace string, ref source.RunRef) (RunDocument, error) {
 	var sp, ap, tr fetched
 	var wg sync.WaitGroup
 	wg.Go(func() { sp = j.fetch(ctx, source.Superpipeline, j.Superpipeline, ref) })
@@ -149,7 +174,7 @@ func (j *Joiner) Build(ctx context.Context, ref source.RunRef) (RunDocument, err
 	})
 	wg.Go(func() { lg = j.fetch(ctx, source.Logs, j.Logs, phase2) })
 	wg.Go(func() { er = j.fetch(ctx, source.Errors, j.Errors, phase2) })
-	wg.Go(func() { owned, verdictStatus = j.readVerdicts(ctx, subjects) })
+	wg.Go(func() { owned, verdictStatus = j.readVerdicts(ctx, workspace, subjects) })
 	wg.Go(func() { judges = j.resolveJudges(ctx, gates) })
 	wg.Wait()
 
@@ -296,13 +321,13 @@ func (j *Joiner) resolveJudges(ctx context.Context, gates []source.SPGate) map[s
 	return out
 }
 
-func (j *Joiner) readVerdicts(ctx context.Context, subjects []verdicts.SubjectKey) ([]verdicts.Verdict, source.SourceStatus) {
+func (j *Joiner) readVerdicts(ctx context.Context, workspace string, subjects []verdicts.SubjectKey) ([]verdicts.Verdict, source.SourceStatus) {
 	if j.Verdicts == nil {
 		return nil, source.StatusUnavailable
 	}
 	cctx, cancel := context.WithTimeout(ctx, j.timeout())
 	defer cancel()
-	vs, err := j.Verdicts.ListCurrent(cctx, subjects)
+	vs, err := j.Verdicts.ListCurrent(cctx, workspace, subjects)
 	if err != nil {
 		if errors.Is(cctx.Err(), context.DeadlineExceeded) {
 			return nil, source.StatusTimeout

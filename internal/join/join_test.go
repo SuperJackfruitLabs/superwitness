@@ -13,6 +13,9 @@ import (
 	"github.com/SuperJackfruitLabs/superwitness/internal/verdicts"
 )
 
+// testWS is the workspace these tests act for, and the one the fake sources answer for.
+const testWS = "org_000000000000000000aa"
+
 func devJoiner(t *testing.T) (*Joiner, *fake.Dev, *verdicts.MemStore) {
 	t.Helper()
 	d, err := fake.NewDev()
@@ -36,12 +39,12 @@ func devRef(t *testing.T) source.RunRef {
 
 func TestBuildAllSourcesOK(t *testing.T) {
 	j, _, store := devJoiner(t)
-	_, _, _ = store.Insert(context.Background(), verdicts.Verdict{ID: "vrd_1", IdempotencyKey: "k", Kind: "grader",
+	_, _, _ = store.Insert(context.Background(), verdicts.Verdict{Workspace: testWS, ID: "vrd_1", IdempotencyKey: "k", Kind: "grader",
 		SubjectKind: verdicts.SubjectRun, SubjectRef: "superpipeline:brd_01/run_01", Judge: "prn_grader01",
 		JudgeKind: verdicts.JudgeAgent, Standard: "rubric:press@1", Value: json.RawMessage(`{"score":0.7}`),
 		EvidenceRefs: json.RawMessage(`[]`), CreatedAt: time.Date(2026, 10, 4, 12, 0, 0, 0, time.UTC)})
 
-	doc, err := j.Build(context.Background(), devRef(t))
+	doc, err := j.Build(context.Background(), testWS, devRef(t))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -101,7 +104,7 @@ func TestUnmappedGateDeciderShowsRawID(t *testing.T) {
 	j, d, _ := devJoiner(t)
 	d.SP.Fragment.Run.Gates[0].DecidedByPrincipalID = ""        // no principal id, no hub sub
 	d.SP.Fragment.Run.Gates[1].DecidedByHubSub = "hubuser_gone" // a hub sub the principals route does not know
-	doc, err := j.Build(context.Background(), devRef(t))
+	doc, err := j.Build(context.Background(), testWS, devRef(t))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -116,7 +119,7 @@ func TestUnmappedGateDeciderShowsRawID(t *testing.T) {
 func TestPrincipalRouteDownLeavesJudgeKindUnknown(t *testing.T) {
 	j, _, _ := devJoiner(t)
 	j.Principals = nil
-	doc, err := j.Build(context.Background(), devRef(t))
+	doc, err := j.Build(context.Background(), testWS, devRef(t))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -135,7 +138,7 @@ func TestNotFoundCombinations(t *testing.T) {
 		for _, ap := range statuses {
 			j, d, _ := devJoiner(t)
 			d.SP.Status, d.AP.Status = sp, ap
-			doc, err := j.Build(context.Background(), devRef(t))
+			doc, err := j.Build(context.Background(), testWS, devRef(t))
 			if sp == source.StatusNotFound && ap == source.StatusNotFound {
 				if !errors.Is(err, ErrRunNotFound) {
 					t.Errorf("sp=%s ap=%s: err = %v, want ErrRunNotFound", sp, ap, err)
@@ -160,7 +163,7 @@ func TestNotFoundCombinations(t *testing.T) {
 func TestDeletedCardRendersFromLedger(t *testing.T) {
 	j, d, _ := devJoiner(t)
 	d.SP.Status = source.StatusNotFound
-	doc, err := j.Build(context.Background(), devRef(t))
+	doc, err := j.Build(context.Background(), testWS, devRef(t))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -178,7 +181,7 @@ func TestSlowSourceTimesOutAlone(t *testing.T) {
 	j.Timeout = 50 * time.Millisecond
 	d.Traces.Delay = 2 * time.Second
 	start := time.Now()
-	doc, err := j.Build(context.Background(), devRef(t))
+	doc, err := j.Build(context.Background(), testWS, devRef(t))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -198,7 +201,7 @@ func TestSlowSourceTimesOutAlone(t *testing.T) {
 func TestPanickingSourceIsUnavailable(t *testing.T) {
 	j, d, _ := devJoiner(t)
 	d.Errors.Panic = true
-	doc, err := j.Build(context.Background(), devRef(t))
+	doc, err := j.Build(context.Background(), testWS, devRef(t))
 	if err != nil || doc.Sources["errors"] != source.StatusUnavailable || doc.Errors == nil {
 		t.Errorf("err = %v, sources = %v, errors = %v", err, doc.Sources, doc.Errors)
 	}
@@ -207,7 +210,7 @@ func TestPanickingSourceIsUnavailable(t *testing.T) {
 func TestNoSpans(t *testing.T) {
 	j, d, _ := devJoiner(t)
 	d.Traces.Fragment = source.Fragment{Traces: &source.TracesFragment{TraceIDs: []string{}}}
-	doc, _ := j.Build(context.Background(), devRef(t))
+	doc, _ := j.Build(context.Background(), testWS, devRef(t))
 	if doc.Trace.Status != TraceNone || len(doc.Verdicts) == 0 || doc.Run.Stage != "draft" {
 		t.Errorf("trace = %+v", doc.Trace)
 	}
@@ -217,7 +220,7 @@ func TestSingleDispatchTraceIsJoined(t *testing.T) {
 	j, d, _ := devJoiner(t)
 	spans := d.Traces.Fragment.Traces.Spans[:3] // drop the Workers span
 	d.Traces.Fragment = source.Fragment{Traces: &source.TracesFragment{TraceIDs: source.TraceIDsOf(spans), Spans: spans}}
-	doc, _ := j.Build(context.Background(), devRef(t))
+	doc, _ := j.Build(context.Background(), testWS, devRef(t))
 	if doc.Trace.Status != TraceJoined || !doc.Trace.Sampled.Known || !doc.Trace.Sampled.V {
 		t.Errorf("trace = %+v", doc.Trace)
 	}
@@ -226,7 +229,7 @@ func TestSingleDispatchTraceIsJoined(t *testing.T) {
 func TestVerdictStoreDownStillShowsGates(t *testing.T) {
 	j, _, store := devJoiner(t)
 	store.Fail = verdicts.ErrUnavailable
-	doc, _ := j.Build(context.Background(), devRef(t))
+	doc, _ := j.Build(context.Background(), testWS, devRef(t))
 	if doc.Sources["verdicts"] != source.StatusUnavailable || len(doc.Verdicts) != 4 {
 		t.Errorf("sources = %v, verdicts = %d", doc.Sources, len(doc.Verdicts))
 	}
@@ -234,7 +237,7 @@ func TestVerdictStoreDownStillShowsGates(t *testing.T) {
 
 func TestPhaseTwoGetsTraceIDs(t *testing.T) {
 	j, d, _ := devJoiner(t)
-	_, _ = j.Build(context.Background(), devRef(t))
+	_, _ = j.Build(context.Background(), testWS, devRef(t))
 	seen := d.Logs.Seen()
 	if len(seen) != 1 || len(seen[0].TraceIDs) != 2 {
 		t.Errorf("logs saw %+v", seen)
@@ -247,7 +250,7 @@ func TestRunInProgress(t *testing.T) {
 	running := "running"
 	d.SP.Fragment.Run.Run.Status, d.SP.Fragment.Run.Run.Outcome, d.SP.Fragment.Run.Run.EndedAt = running, nil, nil
 	d.AP.Fragment.Ledger.Attempts[0].EndSeq, d.AP.Fragment.Ledger.Attempts[0].EndedAt = nil, nil
-	doc, err := j.Build(context.Background(), devRef(t))
+	doc, err := j.Build(context.Background(), testWS, devRef(t))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -305,7 +308,7 @@ func TestCountAndFlagJSON(t *testing.T) {
 func TestBuildDoesNotMutateFragments(t *testing.T) {
 	j, d, _ := devJoiner(t)
 	before, _ := json.Marshal([]any{d.SP.Fragment.Run, d.AP.Fragment.Ledger, d.Traces.Fragment.Traces})
-	if _, err := j.Build(context.Background(), devRef(t)); err != nil {
+	if _, err := j.Build(context.Background(), testWS, devRef(t)); err != nil {
 		t.Fatal(err)
 	}
 	after, _ := json.Marshal([]any{d.SP.Fragment.Run, d.AP.Fragment.Ledger, d.Traces.Fragment.Traces})
@@ -318,7 +321,7 @@ func TestCancelledGateAtAndJudge(t *testing.T) {
 	j, d, _ := devJoiner(t)
 	g := &d.SP.Fragment.Run.Gates[3]
 	g.ResolvedAt = nil // At falls back to created_at
-	doc, err := j.Build(context.Background(), devRef(t))
+	doc, err := j.Build(context.Background(), testWS, devRef(t))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -327,7 +330,7 @@ func TestCancelledGateAtAndJudge(t *testing.T) {
 	}
 	by := "usr_x"
 	g.DecidedBy = &by // a decider on a cancelled gate follows the resolved-gate resolution
-	doc, err = j.Build(context.Background(), devRef(t))
+	doc, err = j.Build(context.Background(), testWS, devRef(t))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -339,7 +342,7 @@ func TestCancelledGateAtAndJudge(t *testing.T) {
 func TestUnknownGateStatusIsNeverPending(t *testing.T) {
 	j, d, _ := devJoiner(t)
 	d.SP.Fragment.Run.Gates[3].Status = "expired"
-	doc, err := j.Build(context.Background(), devRef(t))
+	doc, err := j.Build(context.Background(), testWS, devRef(t))
 	if err != nil {
 		t.Fatal(err)
 	}

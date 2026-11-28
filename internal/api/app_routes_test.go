@@ -16,6 +16,7 @@ import (
 	"github.com/SuperJackfruitLabs/superwitness/internal/join"
 	"github.com/SuperJackfruitLabs/superwitness/internal/ratelimit"
 	"github.com/SuperJackfruitLabs/superwitness/internal/runs"
+	"github.com/SuperJackfruitLabs/superwitness/internal/source"
 	"github.com/SuperJackfruitLabs/superwitness/internal/source/fake"
 	"github.com/SuperJackfruitLabs/superwitness/internal/verdicts"
 )
@@ -52,10 +53,11 @@ func newAppServerWith(t *testing.T, limits *api.Limits, mutate func(*api.Server)
 	store := verdicts.NewMemStore()
 	rs := runs.NewMemStore(store)
 	ops := &api.Ops{
+		Evidence: source.FixedWorkspace(auth.DevWorkspace),
 		Join: &join.Joiner{Superpipeline: d.SP, AgentPod: d.AP, Traces: d.Traces, Logs: d.Logs, Errors: d.Errors,
 			Verdicts: store, Principals: d},
 		Spans: d, Logs: d, Attempts: d, Transcripts: d,
-		Verdicts:   &verdicts.Service{Store: store, Subjects: &join.Subjects{Superpipeline: d.SP, AgentPod: d.AP, Attempts: d}},
+		Verdicts:   &verdicts.Service{Store: store, Subjects: &join.Subjects{Superpipeline: d.SP, AgentPod: d.AP, Attempts: d, Evidence: source.FixedWorkspace(auth.DevWorkspace)}},
 		Runs:       rs,
 		RunSources: map[string]string{"prn_reporter01": "superpipeline"},
 		Rubrics:    store,
@@ -65,7 +67,7 @@ func newAppServerWith(t *testing.T, limits *api.Limits, mutate func(*api.Server)
 	login := http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusNoContent) })
 	s := &api.Server{Ops: ops, Auth: auth.DevAuthenticator{},
 		MCP:           http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusNoContent) }),
-		Sessions:      sessions{"cookie-human01": {ID: "prn_human01", Kind: auth.KindHuman, Email: "human01@example.com"}},
+		Sessions:      sessions{"cookie-human01": {ID: "prn_human01", Kind: auth.KindHuman, Tenant: auth.DevWorkspace, Email: "human01@example.com"}},
 		SessionCookie: "sw_session", PublicURL: appOrigin, Login: login, Limits: limits}
 	if mutate != nil {
 		mutate(s)
@@ -245,7 +247,7 @@ func TestRetryAfterRoundsUp(t *testing.T) {
 }
 
 func TestSessionsNeedThePublicOrigin(t *testing.T) {
-	ss := sessions{"cookie-human01": {ID: "prn_human01", Kind: auth.KindHuman}}
+	ss := sessions{"cookie-human01": {ID: "prn_human01", Kind: auth.KindHuman, Tenant: auth.DevWorkspace}}
 	for _, bad := range []string{"", "superwitness.example", "ftp://superwitness.example"} {
 		if _, err := (&api.Server{Auth: auth.DevAuthenticator{}, Sessions: ss, SessionCookie: "sw_session", PublicURL: bad}).Build(); err == nil {
 			t.Errorf("sessions with SW_PUBLIC_URL %q: built", bad)

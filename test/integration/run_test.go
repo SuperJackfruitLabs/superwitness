@@ -83,7 +83,7 @@ type hubFake struct {
 
 func svcOnly(next http.HandlerFunc) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
-		if r.Header.Get("Authorization") != "Bearer svc-token" {
+		if r.Header.Get("Authorization") != "Bearer "+svcToken {
 			w.WriteHeader(401)
 			fmt.Fprint(w, `{"error":"unauthorized"}`)
 			return
@@ -127,6 +127,10 @@ func integrationExecutionEvidence(t *testing.T) source.ExecutionEnvelope {
 	return envelope
 }
 
+// svcToken is superwitness's own service token as the hub stand-in mints it: a JWT whose tenant
+// claim is the workspace the sources answer for, the one every caller token below also names.
+var svcToken = "eyJhbGciOiJFZERTQSJ9." + base64.RawURLEncoding.EncodeToString([]byte(`{"sub":"prn_sw","principalKind":"service","tenant":"fleet_01"}`)) + ".c2ln"
+
 func newHub(t *testing.T) *hubFake {
 	t.Helper()
 	_, priv, _ := ed25519.GenerateKey(rand.Reader)
@@ -144,7 +148,7 @@ func newHub(t *testing.T) *hubFake {
 			w.WriteHeader(401)
 			return
 		}
-		fmt.Fprint(w, `{"token":"svc-token","expiresIn":300}`)
+		fmt.Fprint(w, `{"token":"`+svcToken+`","expiresIn":300}`)
 	})
 	mux.HandleFunc("GET /api/evidence/runs/superpipeline/{run}", svcOnly(func(w http.ResponseWriter, r *http.Request) {
 		if r.PathValue("run") != "run_01" {
@@ -445,17 +449,18 @@ func TestRunDocumentEndToEnd(t *testing.T) {
 func TestHubExecutionEvidenceSubjectClosure(t *testing.T) {
 	hub := newHub(t)
 	sp := newSuperpipeline(t)
-	tokens := &auth.StaticTokenSource{Value: "svc-token"}
-	subjects := &join.Subjects{AgentPod: agentpod.New(hub.srv.URL, tokens, hub.srv.Client()), Superpipeline: superpipeline.New(sp.URL, tokens, sp.Client())}
+	tokens := &auth.StaticTokenSource{Value: svcToken}
+	subjects := &join.Subjects{AgentPod: agentpod.New(hub.srv.URL, tokens, hub.srv.Client()), Superpipeline: superpipeline.New(sp.URL, tokens, sp.Client()),
+		Evidence: source.FixedWorkspace("tenant_01")}
 	svc := &verdicts.Service{Store: verdicts.NewMemStore(), Subjects: subjects}
 	request := func(key string) verdicts.Request {
 		return verdicts.Request{IdempotencyKey: key, SubjectKind: verdicts.SubjectRun, SubjectRef: "superpipeline:brd_01/run_01", Standard: "stage:review", Value: json.RawMessage(`{"score":1}`)}
 	}
-	grader := auth.Principal{ID: "prn_canary", Kind: auth.KindService}
+	grader := auth.Principal{ID: "prn_canary", Kind: auth.KindService, Tenant: "tenant_01"}
 	if _, created, err := svc.Record(context.Background(), grader, request("joined")); err != nil || !created {
 		t.Fatalf("explicit joined closure: %v", err)
 	}
-	_, _, err := svc.Record(context.Background(), auth.Principal{ID: "prn_agent01", Kind: auth.KindAgent}, request("self"))
+	_, _, err := svc.Record(context.Background(), auth.Principal{ID: "prn_agent01", Kind: auth.KindAgent, Tenant: "tenant_01"}, request("self"))
 	var refusal *verdicts.Error
 	if !errors.As(err, &refusal) || refusal.Status != 403 || refusal.Code != "self_judgement" {
 		t.Fatalf("executor refusal: %v", err)
@@ -465,7 +470,7 @@ func TestHubExecutionEvidenceSubjectClosure(t *testing.T) {
 	if !errors.As(err, &refusal) || refusal.Status != 503 || refusal.Code != "subject_unresolved" {
 		t.Fatalf("legacy cannot prove contributor closure: %v", err)
 	}
-	if _, created, err := svc.Record(context.Background(), auth.Principal{ID: "prn_human01", Kind: auth.KindHuman}, request("human")); err != nil || !created {
+	if _, created, err := svc.Record(context.Background(), auth.Principal{ID: "prn_human01", Kind: auth.KindHuman, Tenant: "tenant_01"}, request("human")); err != nil || !created {
 		t.Fatalf("human policy unchanged: %v", err)
 	}
 }

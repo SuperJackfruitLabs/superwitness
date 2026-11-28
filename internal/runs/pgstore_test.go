@@ -37,12 +37,22 @@ func TestPGStoreContract(t *testing.T) {
 	})
 }
 
+func TestPGStoreKeepsWorkspacesApart(t *testing.T) {
+	pool := pgPool(t)
+	vs := &verdicts.PGStore{Pool: pool}
+	isolationContract(t, &PGStore{Pool: pool}, func(v verdicts.Verdict) {
+		if _, _, err := vs.Insert(context.Background(), v); err != nil {
+			t.Fatal(err)
+		}
+	})
+}
+
 // One bad row fails the whole batch: the first row is not left behind.
 func TestPGStoreBatchIsOneTransaction(t *testing.T) {
 	pool := pgPool(t)
 	s := &PGStore{Pool: pool}
 	bad := mk("brd_01/run_02", "bogus", 0, t0) // validation would refuse it; the CHECK refuses it here
-	if _, err := s.Upsert(context.Background(), []Run{mk("brd_01/run_01", "running", 0, t0), bad}, t0); !errors.Is(err, ErrUnavailable) {
+	if _, err := s.Upsert(context.Background(), wsA, []Run{mk("brd_01/run_01", "running", 0, t0), bad}, t0); !errors.Is(err, ErrUnavailable) {
 		t.Fatalf("err = %v", err)
 	}
 	var n int
@@ -53,7 +63,7 @@ func TestPGStoreBatchIsOneTransaction(t *testing.T) {
 
 func TestPGStoreNotReady(t *testing.T) {
 	s := &PGStore{Pool: pgPool(t), Ready: func() bool { return false }}
-	if _, err := s.List(context.Background(), Filter{Limit: 1}); !errors.Is(err, ErrUnavailable) {
+	if _, err := s.List(context.Background(), wsA, Filter{Limit: 1}); !errors.Is(err, ErrUnavailable) {
 		t.Errorf("list before migration: %v", err)
 	}
 }
@@ -83,10 +93,10 @@ func TestPGStoreWithoutGrantIsUnavailable(t *testing.T) {
 	}
 	t.Cleanup(app.Close)
 	s := &PGStore{Pool: app}
-	if _, err := s.Upsert(ctx, []Run{mk("brd_01/run_01", "running", 0, t0)}, t0); !errors.Is(err, ErrUnavailable) {
+	if _, err := s.Upsert(ctx, wsA, []Run{mk("brd_01/run_01", "running", 0, t0)}, t0); !errors.Is(err, ErrUnavailable) {
 		t.Errorf("upsert without the grant: %v; want ErrUnavailable", err)
 	}
-	if _, err := s.List(ctx, Filter{Limit: 1}); !errors.Is(err, ErrUnavailable) {
+	if _, err := s.List(ctx, wsA, Filter{Limit: 1}); !errors.Is(err, ErrUnavailable) {
 		t.Errorf("list without the grant: %v; want ErrUnavailable", err)
 	}
 }

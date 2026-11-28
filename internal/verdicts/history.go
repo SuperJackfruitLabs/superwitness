@@ -8,21 +8,24 @@ import (
 // MaxHistory bounds one subject's history read.
 const MaxHistory = 500
 
-// HistoryReader reads every verdict on one subject, superseded ones included, oldest first.
+// HistoryReader reads every verdict one workspace holds on one subject, superseded ones included, oldest first.
 // Past MaxHistory it keeps the newest MaxHistory, still oldest first.
 type HistoryReader interface {
-	ListSubject(ctx context.Context, subject SubjectKey) ([]Verdict, error)
+	ListSubject(ctx context.Context, workspace string, subject SubjectKey) ([]Verdict, error)
 }
 
-func (m *MemStore) ListSubject(_ context.Context, k SubjectKey) ([]Verdict, error) {
+func (m *MemStore) ListSubject(_ context.Context, workspace string, k SubjectKey) ([]Verdict, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	if m.Fail != nil {
 		return nil, m.Fail
 	}
+	if err := needWorkspace(workspace); err != nil {
+		return nil, err
+	}
 	out := []Verdict{}
 	for _, v := range m.byID {
-		if v.SubjectKind == k.Kind && v.SubjectRef == k.Ref {
+		if v.Workspace == workspace && v.SubjectKind == k.Kind && v.SubjectRef == k.Ref {
 			out = append(out, v)
 		}
 	}
@@ -38,11 +41,14 @@ func (m *MemStore) ListSubject(_ context.Context, k SubjectKey) ([]Verdict, erro
 	return out, nil
 }
 
-func (s *PGStore) ListSubject(ctx context.Context, k SubjectKey) ([]Verdict, error) {
+func (s *PGStore) ListSubject(ctx context.Context, workspace string, k SubjectKey) ([]Verdict, error) {
+	if err := needWorkspace(workspace); err != nil {
+		return nil, err
+	}
 	// The newest MaxHistory, returned oldest first.
 	rows, err := s.Pool.Query(ctx, `SELECT `+cols+` FROM (SELECT `+cols+` FROM verdicts
-		WHERE subject_kind = $1 AND subject_ref = $2 ORDER BY created_at DESC, id DESC LIMIT $3) newest
-		ORDER BY created_at, id`, string(k.Kind), k.Ref, MaxHistory)
+		WHERE workspace = $1 AND subject_kind = $2 AND subject_ref = $3 ORDER BY created_at DESC, id DESC LIMIT $4) newest
+		ORDER BY created_at, id`, workspace, string(k.Kind), k.Ref, MaxHistory)
 	if err != nil {
 		return nil, unavailable(err)
 	}
@@ -61,7 +67,7 @@ func (s *PGStore) ListSubject(ctx context.Context, k SubjectKey) ([]Verdict, err
 	return out, nil
 }
 
-func (g *Gated) ListSubject(ctx context.Context, k SubjectKey) ([]Verdict, error) {
+func (g *Gated) ListSubject(ctx context.Context, workspace string, k SubjectKey) ([]Verdict, error) {
 	if !g.Ready() {
 		return nil, ErrUnavailable
 	}
@@ -69,5 +75,5 @@ func (g *Gated) ListSubject(ctx context.Context, k SubjectKey) ([]Verdict, error
 	if !ok {
 		return nil, ErrUnavailable
 	}
-	return hr.ListSubject(ctx, k)
+	return hr.ListSubject(ctx, workspace, k)
 }

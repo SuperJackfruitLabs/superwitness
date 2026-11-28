@@ -7,7 +7,7 @@ const REPORTER = "dev:prn_reporter01:service:runs:write";
 setup("seed a rubric and three runs", async ({ request }) => {
   await expect.poll(async () => (await (await request.get("/health")).json()).sources?.verdicts, { timeout: 30_000 }).toBe("ok");
   try {
-    execFileSync("../bin/superwitness", ["rubric-add", "-id", "release", "-version", "1", "-name", "Release note",
+    execFileSync("../bin/superwitness", ["rubric-add", "-workspace", "dev", "-id", "release", "-version", "1", "-name", "Release note",
       "-scale", '{"kind":"decision","options":["pass","fail"]}', "-body-file", "e2e/rubric.md", "-created-by", "prn_human01"],
       { env: { ...process.env, SW_DATABASE_URL: process.env.E2E_DATABASE_URL }, stdio: "pipe" });
   } catch (e) {

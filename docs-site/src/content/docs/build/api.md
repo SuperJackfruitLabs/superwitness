@@ -60,12 +60,19 @@ The run document, assembled from every source at read time. It is 404 `run_not_f
 SuperPipeline and the AgentPod hub both say they do not know the run; any other source failure
 is a 200 with that source's status in `sources`. [Read a run](/use/read-a-run/#the-run-document).
 
+Every route reads and writes the caller's own workspace, the one its token names. A run, attempt,
+rubric or verdict that belongs to another workspace answers exactly as one that does not exist
+([workspaces](/use/with-agentpod-and-superpipeline/)).
+
 ### GET /v1/runs/superpipeline/{board}/{run}/spans
 
 | Query | Meaning |
 |---|---|
 | `cursor` | `next_cursor` from the previous page; left out for the first page |
 | `limit` | page size, 1 or more; default 100, and anything above 500 is 500 |
+
+Spans and logs are read only for a run SuperPipeline or the hub knows: otherwise 404
+`run_not_found`, or that source's `_unavailable` or `_timeout` error when neither could say.
 
 Answers `{"spans": [...], "next_cursor": "…"}`, oldest first; `next_cursor` is left out on the
 last page. Each span has `trace_id`, `span_id`, `parent_span_id` (left out for a root span),
@@ -186,7 +193,7 @@ Every error from `/v1` is one JSON object:
 | 403 | `source_not_allowed` | a run report for a source the reporter is not bound to |
 | 403 | `self_judgement` | a non-human judge's verdict on a run or attempt it executed |
 | 403 | `not_original_judge` | superseding someone else's verdict |
-| 404 | `run_not_found` | neither SuperPipeline nor the hub knows the run |
+| 404 | `run_not_found` | neither SuperPipeline nor the hub knows the run, or it is another workspace's |
 | 404 | `attempt_not_found` | the hub does not know the attempt, or the run has no such attempt |
 | 404 | `session_not_found` | AgentPod holds no such session or step, or the attempt has no session |
 | 404 | `attempt_has_no_run` | the attempt was not dispatched from a SuperPipeline run |

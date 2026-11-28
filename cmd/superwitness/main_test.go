@@ -91,7 +91,8 @@ func TestRubricAddWarnsOnAnUnrecognisedScale(t *testing.T) {
 		t.Fatal(err)
 	}
 	args := func(scale string) []string {
-		return []string{"-id", "press", "-version", "1", "-name", "Press", "-scale", scale, "-body-file", body, "-created-by", "prn_human01"}
+		return []string{"-id", "press", "-version", "1", "-name", "Press", "-scale", scale, "-body-file", body, "-created-by", "prn_human01",
+			"-workspace", "org_000000000000000000aa"}
 	}
 	noDB := func(string) string { return "" }
 	var stderr strings.Builder

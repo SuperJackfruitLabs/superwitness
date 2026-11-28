@@ -18,6 +18,10 @@ const (
 
 // Principal is an authenticated caller. Kind is the hub-signed principalKind claim,
 // which the hub sets from the principal record when it mints the token.
+//
+// Tenant is the caller's workspace: the organization plane's org claim, or the hub's tenant. It
+// comes only from the verified token (or the session made from one). Everything superwitness
+// stores belongs to one workspace, and a caller reads and writes its own workspace's and no other.
 type Principal struct {
 	ID     string
 	Kind   PrincipalKind

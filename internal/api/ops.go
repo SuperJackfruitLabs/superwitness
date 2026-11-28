@@ -18,8 +18,15 @@ const (
 	MaxPageSize     = 500
 )
 
+// Ops holds the operations. Every one of them acts for one workspace, the one the caller's
+// verified token names (auth.Principal.Tenant): it is passed in by the HTTP handlers and the MCP
+// tools, never read from a body, a query or a header. Stored runs, verdicts and rubrics are
+// filtered by it in the stores' own queries. What the sources hold (run documents, spans, logs,
+// transcripts, attempts) is shown only to the workspace the sources answer for (Evidence); to
+// any other workspace such a run is not found, exactly as one that does not exist.
 type Ops struct {
 	Join        *join.Joiner
+	Evidence    source.EvidenceWorkspace // the workspace the sources answer for; nil shows nobody anything
 	Spans       source.SpanLister
 	Logs        source.LogLister
 	Attempts    source.AttemptResolver
@@ -71,22 +78,74 @@ func normLimit(n int) (int, error) {
 	return n, nil
 }
 
-func (o *Ops) GetRun(ctx context.Context, ref source.RunRef) (join.RunDocument, error) {
-	doc, err := o.Join.Build(ctx, ref)
+func runNotFound(ref source.RunRef) *APIError {
+	return &APIError{Status: http.StatusNotFound, Code: "run_not_found",
+		Message: "neither superpipeline nor the hub ledger knows " + ref.String()}
+}
+
+func evidenceUnavailable() *APIError {
+	return &APIError{Status: http.StatusServiceUnavailable, Code: "source_unavailable",
+		Message: "superwitness could not tell which workspace its sources answer for; retry", Retryable: true}
+}
+
+// showsEvidence reports whether a caller of workspace may be shown what the sources hold.
+func (o *Ops) showsEvidence(ctx context.Context, workspace string) (bool, error) {
+	cctx, cancel := context.WithTimeout(ctx, o.timeout())
+	defer cancel()
+	shown, err := o.Evidence.Shows(cctx, workspace)
+	if err != nil {
+		return false, evidenceUnavailable()
+	}
+	return shown, nil
+}
+
+// knownRun admits a read of a run's spans or logs. Traces and logs are matched by run id alone
+// and are not kept per workspace, so they are read only for a run that superpipeline or the hub
+// knows as this workspace's. Anything else is run_not_found, whether the run is another
+// workspace's or nobody's.
+func (o *Ops) knownRun(ctx context.Context, workspace string, ref source.RunRef) error {
+	shown, err := o.showsEvidence(ctx, workspace)
+	if err != nil {
+		return err
+	}
+	if !shown {
+		return runNotFound(ref)
+	}
+	known, st, name := o.Join.Known(ctx, ref)
+	switch {
+	case known:
+		return nil
+	case st == source.StatusOK:
+		return runNotFound(ref)
+	}
+	return sourceError(name, st)
+}
+
+func (o *Ops) GetRun(ctx context.Context, workspace string, ref source.RunRef) (join.RunDocument, error) {
+	shown, err := o.showsEvidence(ctx, workspace)
+	if err != nil {
+		return join.RunDocument{}, err
+	}
+	if !shown {
+		return join.RunDocument{}, runNotFound(ref)
+	}
+	doc, err := o.Join.Build(ctx, workspace, ref)
 	if errors.Is(err, join.ErrRunNotFound) {
-		return join.RunDocument{}, &APIError{Status: http.StatusNotFound, Code: "run_not_found",
-			Message: "neither superpipeline nor the hub ledger knows " + ref.String()}
+		return join.RunDocument{}, runNotFound(ref)
 	}
 	return doc, err
 }
 
-func (o *Ops) ListSpans(ctx context.Context, ref source.RunRef, cur string, limit int) (SpanPage, error) {
+func (o *Ops) ListSpans(ctx context.Context, workspace string, ref source.RunRef, cur string, limit int) (SpanPage, error) {
 	off, err := decodeCursor(cur)
 	if err != nil {
 		return SpanPage{}, badRequest("invalid_cursor", err.Error())
 	}
 	n, err := normLimit(limit)
 	if err != nil {
+		return SpanPage{}, err
+	}
+	if err := o.knownRun(ctx, workspace, ref); err != nil {
 		return SpanPage{}, err
 	}
 	cctx, cancel := context.WithTimeout(ctx, o.timeout())
@@ -106,7 +165,7 @@ func (o *Ops) ListSpans(ctx context.Context, ref source.RunRef, cur string, limi
 	return page, nil
 }
 
-func (o *Ops) ListLogs(ctx context.Context, ref source.RunRef, cur, level string, limit int) (LogPage, error) {
+func (o *Ops) ListLogs(ctx context.Context, workspace string, ref source.RunRef, cur, level string, limit int) (LogPage, error) {
 	switch level {
 	case "", "debug", "info", "warn", "error":
 	default:
@@ -118,6 +177,9 @@ func (o *Ops) ListLogs(ctx context.Context, ref source.RunRef, cur, level string
 	}
 	n, err := normLimit(limit)
 	if err != nil {
+		return LogPage{}, err
+	}
+	if err := o.knownRun(ctx, workspace, ref); err != nil {
 		return LogPage{}, err
 	}
 
@@ -146,9 +208,17 @@ func (o *Ops) ListLogs(ctx context.Context, ref source.RunRef, cur, level string
 	return page, nil
 }
 
-func (o *Ops) ResolveAttempt(ctx context.Context, attemptID string) (source.RunRef, error) {
+func (o *Ops) ResolveAttempt(ctx context.Context, workspace, attemptID string) (source.RunRef, error) {
 	if !source.ValidAttemptID(attemptID) {
 		return source.RunRef{}, badRequest("invalid_attempt_id", "an attempt id is attempt_<id>")
+	}
+	unknown := &APIError{Status: http.StatusNotFound, Code: "attempt_not_found", Message: "the hub knows no " + attemptID}
+	shown, err := o.showsEvidence(ctx, workspace)
+	if err != nil {
+		return source.RunRef{}, err
+	}
+	if !shown {
+		return source.RunRef{}, unknown
 	}
 	cctx, cancel := context.WithTimeout(ctx, o.timeout())
 	defer cancel()
@@ -156,7 +226,7 @@ func (o *Ops) ResolveAttempt(ctx context.Context, attemptID string) (source.RunR
 	switch st {
 	case source.StatusOK:
 	case source.StatusNotFound:
-		return source.RunRef{}, &APIError{Status: http.StatusNotFound, Code: "attempt_not_found", Message: "the hub knows no " + attemptID}
+		return source.RunRef{}, unknown
 	default:
 		return source.RunRef{}, sourceError(source.AgentPod, st)
 	}

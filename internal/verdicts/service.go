@@ -71,9 +71,11 @@ type Subject struct {
 	Executors []string
 }
 
+// SubjectResolver looks a subject up for one workspace. A run or attempt that belongs to another
+// workspace is not Found, exactly as one that does not exist.
 type SubjectResolver interface {
-	ResolveRun(ctx context.Context, ref source.RunRef) (Subject, error)
-	ResolveAttempt(ctx context.Context, attemptID string) (Subject, error)
+	ResolveRun(ctx context.Context, workspace string, ref source.RunRef) (Subject, error)
+	ResolveAttempt(ctx context.Context, workspace, attemptID string) (Subject, error)
 }
 
 type Service struct {
@@ -116,16 +118,24 @@ func storeDown() *Error {
 	return retryable("store_unavailable", "the verdict store is unavailable; retry with the same idempotency_key")
 }
 
+// Record stores a verdict in the caller's workspace: the one its verified token names
+// (caller.Tenant), never anything the request says. The subject, the rubric, the verdict it
+// supersedes and its idempotency key are all looked up in that workspace only, so another
+// workspace's run, rubric or verdict answers as one that does not exist.
 func (s *Service) Record(ctx context.Context, caller auth.Principal, req Request) (Verdict, bool, error) {
 	judgeKind, ok := JudgeKindOf(caller.Kind)
 	if !ok {
 		return Verdict{}, false, refuse(403, "judge_kind_unsupported", "principals of kind %q cannot record verdicts", caller.Kind)
 	}
+	ws := caller.Tenant
+	if ws == "" {
+		return Verdict{}, false, refuse(403, "workspace_required", "the token names no workspace to record the verdict in")
+	}
 	if err := normalize(&req, caller, judgeKind); err != nil {
 		return Verdict{}, false, err
 	}
 
-	existing, err := s.Store.GetByKey(ctx, req.IdempotencyKey)
+	existing, err := s.Store.GetByKey(ctx, ws, req.IdempotencyKey)
 	switch {
 	case err == nil:
 		return replay(existing, req, caller.ID)
@@ -133,20 +143,21 @@ func (s *Service) Record(ctx context.Context, caller auth.Principal, req Request
 		return Verdict{}, false, storeDown()
 	}
 
-	if err := s.checkSubject(ctx, req, caller.ID, judgeKind); err != nil {
+	if err := s.checkSubject(ctx, ws, req, caller.ID, judgeKind); err != nil {
 		return Verdict{}, false, err
 	}
-	if err := s.checkStandard(ctx, req.Standard); err != nil {
+	if err := s.checkStandard(ctx, ws, req.Standard); err != nil {
 		return Verdict{}, false, err
 	}
-	if err := s.checkSupersedes(ctx, req, caller.ID); errors.Is(err, ErrAlreadySuperseded) {
-		return s.lostSupersedeRace(ctx, req, caller.ID)
+	if err := s.checkSupersedes(ctx, ws, req, caller.ID); errors.Is(err, ErrAlreadySuperseded) {
+		return s.lostSupersedeRace(ctx, ws, req, caller.ID)
 	} else if err != nil {
 		return Verdict{}, false, err
 	}
 
 	v := Verdict{
-		ID: s.newID(), IdempotencyKey: req.IdempotencyKey, Kind: req.Kind,
+		Workspace: ws,
+		ID:        s.newID(), IdempotencyKey: req.IdempotencyKey, Kind: req.Kind,
 		SubjectKind: req.SubjectKind, SubjectRef: req.SubjectRef,
 		Judge: caller.ID, JudgeKind: judgeKind, Standard: req.Standard,
 		Value: compact(req.Value), Comment: req.Comment, EvidenceRefs: compact(req.EvidenceRefs),
@@ -155,7 +166,7 @@ func (s *Service) Record(ctx context.Context, caller auth.Principal, req Request
 	got, created, err := s.Store.Insert(ctx, v)
 	switch {
 	case errors.Is(err, ErrAlreadySuperseded):
-		return s.lostSupersedeRace(ctx, req, caller.ID)
+		return s.lostSupersedeRace(ctx, ws, req, caller.ID)
 	case err != nil:
 		return Verdict{}, false, storeDown()
 	case !created: // lost a race on the same key
@@ -270,7 +281,7 @@ func compact(raw json.RawMessage) json.RawMessage {
 	return buf.Bytes()
 }
 
-func (s *Service) checkSubject(ctx context.Context, req Request, judge string, kind JudgeKind) error {
+func (s *Service) checkSubject(ctx context.Context, ws string, req Request, judge string, kind JudgeKind) error {
 	var subj Subject
 	var err error
 	switch req.SubjectKind {
@@ -281,9 +292,9 @@ func (s *Service) checkSubject(ctx context.Context, req Request, judge string, k
 		return nil
 	case SubjectRun:
 		ref, _ := source.ParseRunRef(req.SubjectRef)
-		subj, err = s.Subjects.ResolveRun(ctx, ref)
+		subj, err = s.Subjects.ResolveRun(ctx, ws, ref)
 	case SubjectAttempt:
-		subj, err = s.Subjects.ResolveAttempt(ctx, req.SubjectRef)
+		subj, err = s.Subjects.ResolveAttempt(ctx, ws, req.SubjectRef)
 	}
 	if err != nil {
 		return retryable("subject_unresolved", "could not confirm the subject and who executed it; retry")
@@ -306,13 +317,13 @@ func (s *Service) checkSubject(ctx context.Context, req Request, judge string, k
 	return nil
 }
 
-func (s *Service) checkStandard(ctx context.Context, standard string) error {
+func (s *Service) checkStandard(ctx context.Context, ws, standard string) error {
 	m := rubricStd.FindStringSubmatch(standard)
 	if m == nil {
 		return nil
 	}
 	version, _ := strconv.Atoi(m[2])
-	ok, err := s.Store.RubricExists(ctx, m[1], version)
+	ok, err := s.Store.RubricExists(ctx, ws, m[1], version)
 	if err != nil {
 		return storeDown()
 	}
@@ -322,11 +333,11 @@ func (s *Service) checkStandard(ctx context.Context, standard string) error {
 	return nil
 }
 
-func (s *Service) checkSupersedes(ctx context.Context, req Request, judge string) error {
+func (s *Service) checkSupersedes(ctx context.Context, ws string, req Request, judge string) error {
 	if req.Supersedes == nil {
 		return nil
 	}
-	prev, err := s.Store.Get(ctx, *req.Supersedes)
+	prev, err := s.Store.Get(ctx, ws, *req.Supersedes)
 	switch {
 	case errors.Is(err, ErrNotFound):
 		return refuse(422, "supersedes_not_found", "verdict %s does not exist", *req.Supersedes)
@@ -339,7 +350,7 @@ func (s *Service) checkSupersedes(ctx context.Context, req Request, judge string
 	if prev.Judge != judge {
 		return refuse(403, "not_original_judge", "only the judge of %s may supersede it", prev.ID)
 	}
-	has, err := s.Store.HasSuccessor(ctx, prev.ID)
+	has, err := s.Store.HasSuccessor(ctx, ws, prev.ID)
 	if err != nil {
 		return storeDown()
 	}
@@ -352,8 +363,8 @@ func (s *Service) checkSupersedes(ctx context.Context, req Request, judge string
 // lostSupersedeRace answers a correction whose target already has a successor. A concurrent
 // retry of the same request may be that successor (it committed after this request's GetByKey
 // missed), so re-read by idempotency key and replay; only a different request gets the 409.
-func (s *Service) lostSupersedeRace(ctx context.Context, req Request, judge string) (Verdict, bool, error) {
-	existing, err := s.Store.GetByKey(ctx, req.IdempotencyKey)
+func (s *Service) lostSupersedeRace(ctx context.Context, ws string, req Request, judge string) (Verdict, bool, error) {
+	existing, err := s.Store.GetByKey(ctx, ws, req.IdempotencyKey)
 	switch {
 	case err == nil:
 		return replay(existing, req, judge)

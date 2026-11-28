@@ -10,7 +10,7 @@ import (
 	"github.com/SuperJackfruitLabs/superwitness/internal/verdicts"
 )
 
-type key struct{ source, ref string }
+type key struct{ workspace, source, ref string }
 
 // MemStore mirrors PGStore in memory, for unit tests. It reads verdicts from Verdicts.
 type MemStore struct {
@@ -23,17 +23,20 @@ type MemStore struct {
 
 func NewMemStore(v *verdicts.MemStore) *MemStore { return &MemStore{Verdicts: v, rows: map[key]Run{}} }
 
-func (m *MemStore) Upsert(_ context.Context, batch []Run, now time.Time) ([]bool, error) {
+func (m *MemStore) Upsert(_ context.Context, workspace string, batch []Run, now time.Time) ([]bool, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	if m.Fail != nil {
 		return nil, m.Fail
 	}
+	if workspace == "" {
+		return nil, ErrNoWorkspace
+	}
 	now = now.UTC().Truncate(time.Microsecond)
 	next := maps.Clone(m.rows)
 	applied := make([]bool, len(batch))
 	for i, r := range batch {
-		k := key{r.Source, r.ExternalRef}
+		k := key{workspace, r.Source, r.ExternalRef}
 		old, seen := next[k]
 		if seen && !r.ReportedAt.After(old.ReportedAt) {
 			continue
@@ -49,20 +52,23 @@ func (m *MemStore) Upsert(_ context.Context, batch []Run, now time.Time) ([]bool
 	return applied, nil
 }
 
-func (m *MemStore) List(_ context.Context, f Filter) (Page, error) {
+func (m *MemStore) List(_ context.Context, workspace string, f Filter) (Page, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	if m.Fail != nil {
 		return Page{}, m.Fail
 	}
+	if workspace == "" {
+		return Page{}, ErrNoWorkspace
+	}
 	var vs []verdicts.Verdict
 	if m.Verdicts != nil {
-		vs = m.Verdicts.All()
+		vs = m.Verdicts.All(workspace)
 	}
 	page := Page{Runs: []Run{}, Counts: zeroCounts()}
 	var hits []Run
-	for _, r := range m.rows {
-		if !matchesBase(r, f, vs) {
+	for k, r := range m.rows {
+		if k.workspace != workspace || !matchesBase(r, f, vs) {
 			continue
 		}
 		page.Counts[r.Status]++

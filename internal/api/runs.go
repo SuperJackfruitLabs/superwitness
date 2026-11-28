@@ -105,7 +105,7 @@ func (s *Server) getRuns(w http.ResponseWriter, r *http.Request) {
 		}
 		query.Limit = n
 	}
-	page, err := s.Ops.ListRuns(r.Context(), query)
+	page, err := s.Ops.ListRuns(r.Context(), workspaceOf(r), query)
 	if err != nil {
 		writeError(w, err)
 		return

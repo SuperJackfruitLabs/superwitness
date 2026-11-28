@@ -14,6 +14,7 @@ import (
 	"github.com/SuperJackfruitLabs/superwitness/internal/auth"
 	"github.com/SuperJackfruitLabs/superwitness/internal/join"
 	"github.com/SuperJackfruitLabs/superwitness/internal/runs"
+	"github.com/SuperJackfruitLabs/superwitness/internal/source"
 	"github.com/SuperJackfruitLabs/superwitness/internal/source/fake"
 	"github.com/SuperJackfruitLabs/superwitness/internal/verdicts"
 )
@@ -43,10 +44,11 @@ func newRegistryServer(t *testing.T) *registry {
 	store := verdicts.NewMemStore()
 	rs := runs.NewMemStore(store)
 	ops := &api.Ops{
+		Evidence: source.FixedWorkspace(auth.DevWorkspace),
 		Join: &join.Joiner{Superpipeline: d.SP, AgentPod: d.AP, Traces: d.Traces, Logs: d.Logs, Errors: d.Errors,
 			Verdicts: store, Principals: d},
 		Spans: d, Logs: d, Attempts: d,
-		Verdicts:   &verdicts.Service{Store: store, Subjects: &join.Subjects{Superpipeline: d.SP, AgentPod: d.AP, Attempts: d}},
+		Verdicts:   &verdicts.Service{Store: store, Subjects: &join.Subjects{Superpipeline: d.SP, AgentPod: d.AP, Attempts: d, Evidence: source.FixedWorkspace(auth.DevWorkspace)}},
 		Runs:       rs,
 		RunSources: map[string]string{"prn_reporter01": "superpipeline"},
 		Rubrics:    store,
@@ -103,7 +105,7 @@ func TestReportRunRefusals(t *testing.T) {
 			t.Errorf("%s: a single report's error carries an index: %s", c.name, b)
 		}
 	}
-	if p, _ := r.runs.List(t.Context(), runs.Filter{Limit: 10}); len(p.Runs) != 0 {
+	if p, _ := r.runs.List(t.Context(), auth.DevWorkspace, runs.Filter{Limit: 10}); len(p.Runs) != 0 {
 		t.Errorf("a refused report was written: %+v", p.Runs)
 	}
 }
@@ -135,7 +137,7 @@ func TestReportBatchIsAllOrNothing(t *testing.T) {
 	if resp.StatusCode != 403 || e2.Error.Code != "source_not_allowed" || e2.Error.Index == nil || *e2.Error.Index != 1 {
 		t.Errorf("%d %s", resp.StatusCode, b)
 	}
-	if p, _ := r.runs.List(t.Context(), runs.Filter{Limit: 10}); len(p.Runs) != 0 {
+	if p, _ := r.runs.List(t.Context(), auth.DevWorkspace, runs.Filter{Limit: 10}); len(p.Runs) != 0 {
 		t.Errorf("part of a refused batch was written: %+v", p.Runs)
 	}
 }

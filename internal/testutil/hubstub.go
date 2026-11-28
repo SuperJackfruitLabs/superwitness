@@ -38,6 +38,10 @@ type HubStub struct {
 
 type stubCode struct{ challenge, redirect, sub, kind, email string }
 
+// HubTenant is the workspace the stand-in hub's tokens name: the one development tokens and the
+// fake sources belong to, so a person signed in through it sees what SW_FAKE_SOURCES serves.
+const HubTenant = "dev"
+
 func NewHubStub(t testing.TB, audience string) *HubStub {
 	t.Helper()
 	_, priv, err := ed25519.GenerateKey(rand.Reader)
@@ -120,7 +124,7 @@ func (h *HubStub) exchange(w http.ResponseWriter, r *http.Request) {
 	}
 	now := time.Now()
 	claims := jwt.MapClaims{"iss": h.URL, "aud": []string{h.Audience}, "sub": c.sub, "principalKind": c.kind,
-		"tenant": "tenant_01", "iat": now.Unix(), "exp": now.Add(5 * time.Minute).Unix()}
+		"tenant": HubTenant, "iat": now.Unix(), "exp": now.Add(5 * time.Minute).Unix()}
 	if c.email != "" {
 		claims["email"], claims["email_verified"] = c.email, true
 	}

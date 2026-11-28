@@ -10,6 +10,7 @@ import (
 
 	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgxpool"
+	"github.com/pressly/goose/v3"
 
 	"github.com/SuperJackfruitLabs/superwitness/internal/testutil"
 )
@@ -92,12 +93,10 @@ func TestRuntimeRoleMigrationPass(t *testing.T) {
 	if err := Migrate(ctx, roles.AppDSN); err != nil {
 		t.Errorf("runtime role, nothing pending: %v", err)
 	}
-	// Make the newest migration pending again (its columns and index gone, its version row
-	// removed); the runtime role cannot apply it, because altering runs needs the owner.
-	if _, err := owner.Exec(ctx, `ALTER TABLE runs DROP COLUMN stage_key, DROP COLUMN card_id`); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := owner.Exec(ctx, `DELETE FROM goose_db_version WHERE version_id = 5`); err != nil {
+	// Make the newest migration pending again (the owner takes it down: its column and keys
+	// gone, its version row removed); the runtime role cannot apply it, because altering the
+	// tables needs the owner.
+	if err := migrate(roles.OwnerDSN, nil, func(p *goose.Provider) error { _, err := p.Down(ctx); return err }); err != nil {
 		t.Fatal(err)
 	}
 	if err := Migrate(ctx, roles.AppDSN); err == nil {
@@ -127,7 +126,7 @@ func TestRuntimeRoleMigrationPass(t *testing.T) {
 		}
 	}
 	// The table grant reaches the columns the migration added.
-	for _, col := range []string{"stage_key", "card_id"} {
+	for _, col := range []string{"stage_key", "card_id", "workspace"} {
 		if err := owner.QueryRow(ctx, `SELECT has_column_privilege('superwitness_app', 'runs', $1, 'UPDATE')`, col).Scan(&can); err != nil || !can {
 			t.Errorf("runtime role UPDATE on runs.%s = %v %v; want granted", col, can, err)
 		}
@@ -150,8 +149,8 @@ func TestRuntimeRoleRegistryGrants(t *testing.T) {
 	t.Cleanup(pool.Close)
 
 	now := time.Now().UTC()
-	if _, err := pool.Exec(ctx, `INSERT INTO runs (source, external_ref, status, source_status, reported_at, first_seen_at, updated_at)
-		VALUES ('superpipeline', 'brd_01/run_01', 'running', 'in_progress', $1, $1, $1)`, now); err != nil {
+	if _, err := pool.Exec(ctx, `INSERT INTO runs (workspace, source, external_ref, status, source_status, reported_at, first_seen_at, updated_at)
+		VALUES ('org_000000000000000000aa', 'superpipeline', 'brd_01/run_01', 'running', 'in_progress', $1, $1, $1)`, now); err != nil {
 		t.Fatalf("insert a run as the runtime role: %v", err)
 	}
 	if _, err := pool.Exec(ctx, `UPDATE runs SET status = 'succeeded', reported_at = $1 WHERE source = 'superpipeline'`,

@@ -9,8 +9,14 @@ import (
 	"time"
 )
 
+// Two workspaces. Everything the contracts below record belongs to wsA unless it says otherwise.
+const (
+	wsA = "org_000000000000000000aa"
+	wsB = "org_000000000000000000bb"
+)
+
 func verdict(id, key string, sup *string, at time.Time) Verdict {
-	return Verdict{ID: id, IdempotencyKey: key, Kind: "grader", SubjectKind: SubjectRun,
+	return Verdict{Workspace: wsA, ID: id, IdempotencyKey: key, Kind: "grader", SubjectKind: SubjectRun,
 		SubjectRef: "superpipeline:brd_01/run_01", Judge: "prn_grader01", JudgeKind: JudgeAgent,
 		Standard: "rubric:press@1", Value: json.RawMessage(`{"score":0.7}`), EvidenceRefs: json.RawMessage(`[]`),
 		Supersedes: sup, CreatedAt: at}
@@ -29,7 +35,7 @@ func storeContract(t *testing.T, s Store) {
 	if err != nil || created || again.ID != "vrd_1" {
 		t.Errorf("idempotent insert: %+v %v %v", again, created, err)
 	}
-	if _, err := s.GetByKey(ctx, "nope"); !errors.Is(err, ErrNotFound) {
+	if _, err := s.GetByKey(ctx, wsA, "nope"); !errors.Is(err, ErrNotFound) {
 		t.Errorf("GetByKey missing: %v", err)
 	}
 	sup := "vrd_1"
@@ -39,7 +45,7 @@ func storeContract(t *testing.T, s Store) {
 	if _, _, err := s.Insert(ctx, verdict("vrd_3", "k3", &sup, t0.Add(2*time.Minute))); !errors.Is(err, ErrAlreadySuperseded) {
 		t.Errorf("second supersede: %v", err)
 	}
-	if has, err := s.HasSuccessor(ctx, "vrd_1"); err != nil || !has {
+	if has, err := s.HasSuccessor(ctx, wsA, "vrd_1"); err != nil || !has {
 		t.Errorf("HasSuccessor: %v %v", has, err)
 	}
 	attempt := verdict("vrd_4", "k4", nil, t0.Add(3*time.Minute))
@@ -47,21 +53,21 @@ func storeContract(t *testing.T, s Store) {
 	if _, _, err := s.Insert(ctx, attempt); err != nil {
 		t.Fatal(err)
 	}
-	cur, err := s.ListCurrent(ctx, []SubjectKey{{SubjectRun, "superpipeline:brd_01/run_01"}, {SubjectAttempt, "attempt_01"}})
+	cur, err := s.ListCurrent(ctx, wsA, []SubjectKey{{SubjectRun, "superpipeline:brd_01/run_01"}, {SubjectAttempt, "attempt_01"}})
 	if err != nil || len(cur) != 2 || cur[0].ID != "vrd_2" || cur[1].ID != "vrd_4" {
 		t.Errorf("ListCurrent = %+v %v", cur, err)
 	}
-	if ok, _ := s.RubricExists(ctx, "press", 1); ok {
+	if ok, _ := s.RubricExists(ctx, wsA, "press", 1); ok {
 		t.Error("rubric exists before insert")
 	}
-	r := Rubric{ID: "press", Version: 1, Name: "Press", Scale: json.RawMessage(`{"min":0,"max":1}`), Body: "…", CreatedBy: "prn_human01", CreatedAt: t0}
+	r := Rubric{Workspace: wsA, ID: "press", Version: 1, Name: "Press", Scale: json.RawMessage(`{"min":0,"max":1}`), Body: "…", CreatedBy: "prn_human01", CreatedAt: t0}
 	if err := s.InsertRubric(ctx, r); err != nil {
 		t.Fatal(err)
 	}
 	if err := s.InsertRubric(ctx, r); !errors.Is(err, ErrRubricExists) {
 		t.Errorf("duplicate rubric: %v", err)
 	}
-	if ok, _ := s.RubricExists(ctx, "press", 1); !ok {
+	if ok, _ := s.RubricExists(ctx, wsA, "press", 1); !ok {
 		t.Error("rubric missing after insert")
 	}
 	r2 := r
@@ -70,18 +76,18 @@ func storeContract(t *testing.T, s Store) {
 		t.Fatal(err)
 	}
 	rr := s.(RubricReader)
-	all, err := rr.ListRubrics(ctx)
+	all, err := rr.ListRubrics(ctx, wsA)
 	if err != nil || len(all) != 2 || all[0].Version != 2 || all[1].Version != 1 || all[0].ID != "press" {
 		t.Errorf("ListRubrics = %+v %v; want press@2 then press@1", all, err)
 	}
-	got, err := rr.GetRubric(ctx, "press", 1)
+	got, err := rr.GetRubric(ctx, wsA, "press", 1)
 	if err != nil || got.Name != "Press" || !jsonEqual(got.Scale, json.RawMessage(`{"min":0,"max":1}`)) || got.Body != "…" {
 		t.Errorf("GetRubric = %+v %v", got, err)
 	}
-	if _, err := rr.GetRubric(ctx, "press", 9); !errors.Is(err, ErrRubricNotFound) {
+	if _, err := rr.GetRubric(ctx, wsA, "press", 9); !errors.Is(err, ErrRubricNotFound) {
 		t.Errorf("GetRubric missing: %v", err)
 	}
-	hist, err := s.(HistoryReader).ListSubject(ctx, SubjectKey{SubjectRun, "superpipeline:brd_01/run_01"})
+	hist, err := s.(HistoryReader).ListSubject(ctx, wsA, SubjectKey{SubjectRun, "superpipeline:brd_01/run_01"})
 	if err != nil || len(hist) != 2 || hist[0].ID != "vrd_1" || hist[1].ID != "vrd_2" {
 		t.Errorf("ListSubject = %+v %v; want vrd_1 then vrd_2, the superseded one included", hist, err)
 	}
@@ -111,7 +117,7 @@ func historyContract(t *testing.T, s Store) {
 			t.Fatal(err)
 		}
 	}
-	hist, err := s.(HistoryReader).ListSubject(ctx, SubjectKey{SubjectRun, ref})
+	hist, err := s.(HistoryReader).ListSubject(ctx, wsA, SubjectKey{SubjectRun, ref})
 	if err != nil || len(hist) != MaxHistory {
 		t.Fatalf("ListSubject: %d verdicts, %v; want %d", len(hist), err, MaxHistory)
 	}

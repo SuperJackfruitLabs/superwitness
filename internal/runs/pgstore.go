@@ -21,10 +21,11 @@ type PGStore struct {
 	Ready func() bool
 }
 
+// The conflict target holds the workspace, so a report can only ever update its own workspace's row.
 const upsertSQL = `INSERT INTO runs AS r (source, external_ref, scope_id, scope_name, title, executor, executor_name,
-	status, source_status, started_at, ended_at, reported_at, first_seen_at, updated_at, stage_key, card_id)
-VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $13, $14, $15)
-ON CONFLICT (source, external_ref) DO UPDATE SET
+	status, source_status, started_at, ended_at, reported_at, first_seen_at, updated_at, stage_key, card_id, workspace)
+VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $13, $14, $15, $16)
+ON CONFLICT (workspace, source, external_ref) DO UPDATE SET
 	scope_id = EXCLUDED.scope_id, scope_name = EXCLUDED.scope_name, title = EXCLUDED.title,
 	stage_key = EXCLUDED.stage_key, card_id = EXCLUDED.card_id,
 	executor = EXCLUDED.executor, executor_name = EXCLUDED.executor_name, status = EXCLUDED.status,
@@ -37,15 +38,16 @@ const runCols = `r.source, r.external_ref, r.scope_id, r.scope_name, r.title, r.
 	r.status, r.source_status, r.started_at, r.ended_at, r.reported_at, r.first_seen_at, r.updated_at,
 	r.stage_key, r.card_id`
 
-// The newest verdict on the run that no other verdict supersedes.
+// The newest verdict on the run, in the run's own workspace, that no other verdict supersedes.
 const latestJoin = `LEFT JOIN LATERAL (
 	SELECT v.id, v.judge, v.judge_kind, v.standard, v.value, v.created_at FROM verdicts v
-	WHERE v.subject_kind = 'run' AND v.subject_ref = r.source || ':' || r.external_ref
-	  AND NOT EXISTS (SELECT 1 FROM verdicts n WHERE n.supersedes = v.id)
+	WHERE v.workspace = r.workspace AND v.subject_kind = 'run' AND v.subject_ref = r.source || ':' || r.external_ref
+	  AND NOT EXISTS (SELECT 1 FROM verdicts n WHERE n.workspace = v.workspace AND n.supersedes = v.id)
 	ORDER BY v.created_at DESC, v.id DESC LIMIT 1) lv ON true`
 
 const needsVerdictSQL = `r.status IN ('succeeded', 'failed', 'cancelled') AND NOT EXISTS (
-	SELECT 1 FROM verdicts v WHERE v.subject_kind = 'run' AND v.subject_ref = r.source || ':' || r.external_ref)`
+	SELECT 1 FROM verdicts v WHERE v.workspace = r.workspace AND v.subject_kind = 'run'
+	  AND v.subject_ref = r.source || ':' || r.external_ref)`
 
 func unavailable(err error) error { return fmt.Errorf("%w: %v", ErrUnavailable, err) }
 
@@ -58,15 +60,19 @@ func compact(raw []byte) json.RawMessage {
 	return b.Bytes()
 }
 
-func (s *PGStore) ready() error {
+// ready refuses a call that names no workspace, and any call before the schema is migrated.
+func (s *PGStore) ready(workspace string) error {
+	if workspace == "" {
+		return ErrNoWorkspace
+	}
 	if s.Ready != nil && !s.Ready() {
 		return ErrUnavailable
 	}
 	return nil
 }
 
-func (s *PGStore) Upsert(ctx context.Context, batch []Run, now time.Time) ([]bool, error) {
-	if err := s.ready(); err != nil {
+func (s *PGStore) Upsert(ctx context.Context, workspace string, batch []Run, now time.Time) ([]bool, error) {
+	if err := s.ready(workspace); err != nil {
 		return nil, err
 	}
 	now = now.UTC().Truncate(time.Microsecond)
@@ -79,7 +85,7 @@ func (s *PGStore) Upsert(ctx context.Context, batch []Run, now time.Time) ([]boo
 	for i, r := range batch {
 		var one int
 		err := tx.QueryRow(ctx, upsertSQL, r.Source, r.ExternalRef, r.ScopeID, r.ScopeName, r.Title, r.Executor,
-			r.ExecutorName, r.Status, r.SourceStatus, r.StartedAt, r.EndedAt, r.ReportedAt, now, r.StageKey, r.CardID).Scan(&one)
+			r.ExecutorName, r.Status, r.SourceStatus, r.StartedAt, r.EndedAt, r.ReportedAt, now, r.StageKey, r.CardID, workspace).Scan(&one)
 		switch {
 		case err == nil:
 			applied[i] = true
@@ -101,13 +107,14 @@ func clause(where []string) string {
 	return " WHERE " + strings.Join(where, " AND ")
 }
 
-func (s *PGStore) List(ctx context.Context, f Filter) (Page, error) {
-	if err := s.ready(); err != nil {
+func (s *PGStore) List(ctx context.Context, workspace string, f Filter) (Page, error) {
+	if err := s.ready(workspace); err != nil {
 		return Page{}, err
 	}
-	var where []string
 	var args []any
 	arg := func(v any) string { args = append(args, v); return "$" + strconv.Itoa(len(args)) }
+	// Always the first condition, of the counts and of the page alike.
+	where := []string{"r.workspace = " + arg(workspace)}
 	if f.Source != "" {
 		where = append(where, "r.source = "+arg(f.Source))
 	}

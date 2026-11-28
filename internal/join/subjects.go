@@ -12,11 +12,14 @@ import (
 
 var errUnresolved = errors.New("subject could not be resolved")
 
-// Subjects answers "does this subject exist, and who executed it?" for the verdict rules.
+// Subjects answers "does this subject exist, and who executed it?" for the verdict rules. The
+// sources answer for one workspace (Evidence); for a caller of any other, no run or attempt is
+// Found, and the sources are not asked.
 type Subjects struct {
 	Superpipeline source.Source
 	AgentPod      source.Source
 	Attempts      source.AttemptResolver
+	Evidence      source.EvidenceWorkspace
 	Timeout       time.Duration
 }
 
@@ -27,7 +30,12 @@ func (s *Subjects) timeout() time.Duration {
 	return DefaultTimeout
 }
 
-func (s *Subjects) ResolveRun(ctx context.Context, ref source.RunRef) (verdicts.Subject, error) {
+func (s *Subjects) ResolveRun(ctx context.Context, workspace string, ref source.RunRef) (verdicts.Subject, error) {
+	if shown, err := s.Evidence.Shows(ctx, workspace); err != nil {
+		return verdicts.Subject{}, errUnresolved
+	} else if !shown {
+		return verdicts.Subject{Found: false, Complete: true}, nil
+	}
 	var sp, ap fetched
 	var wg sync.WaitGroup
 	wg.Go(func() { sp = fetchWithTimeout(ctx, s.Superpipeline, ref, s.timeout()) })
@@ -82,7 +90,12 @@ func (s *Subjects) ResolveRun(ctx context.Context, ref source.RunRef) (verdicts.
 	return subj, nil
 }
 
-func (s *Subjects) ResolveAttempt(ctx context.Context, attemptID string) (verdicts.Subject, error) {
+func (s *Subjects) ResolveAttempt(ctx context.Context, workspace, attemptID string) (verdicts.Subject, error) {
+	if shown, err := s.Evidence.Shows(ctx, workspace); err != nil {
+		return verdicts.Subject{}, errUnresolved
+	} else if !shown {
+		return verdicts.Subject{Found: false, Complete: true}, nil
+	}
 	cctx, cancel := context.WithTimeout(ctx, s.timeout())
 	defer cancel()
 	if s.Attempts == nil {

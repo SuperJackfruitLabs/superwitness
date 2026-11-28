@@ -51,10 +51,11 @@ func newTestServer(t *testing.T, mutate func(*api.Ops, *verdicts.MemStore)) *htt
 	d.AP.Fragment.ExecutionStatus = source.StatusOK
 	store := verdicts.NewMemStore()
 	ops := &api.Ops{
+		Evidence: source.FixedWorkspace(auth.DevWorkspace),
 		Join: &join.Joiner{Superpipeline: d.SP, AgentPod: d.AP, Traces: d.Traces, Logs: d.Logs, Errors: d.Errors,
 			Verdicts: store, Principals: d},
 		Spans: d, Logs: d, Attempts: d,
-		Verdicts: &verdicts.Service{Store: store, Subjects: &join.Subjects{Superpipeline: d.SP, AgentPod: d.AP, Attempts: d}},
+		Verdicts: &verdicts.Service{Store: store, Subjects: &join.Subjects{Superpipeline: d.SP, AgentPod: d.AP, Attempts: d, Evidence: source.FixedWorkspace(auth.DevWorkspace)}},
 	}
 	if mutate != nil {
 		mutate(ops, store)

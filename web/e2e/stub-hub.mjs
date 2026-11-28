@@ -18,7 +18,7 @@ const sha256 = (s) => b64(createHash("sha256").update(s).digest());
 function mint(c) {
   const now = Math.floor(Date.now() / 1000);
   const header = b64(JSON.stringify({ alg: "EdDSA", kid: "stub1", typ: "JWT" }));
-  const claims = { iss: ISSUER, aud: [AUDIENCE], sub: c.sub, principalKind: c.kind, tenant: "tenant_01", iat: now, exp: now + 300 };
+  const claims = { iss: ISSUER, aud: [AUDIENCE], sub: c.sub, principalKind: c.kind, tenant: "dev", iat: now, exp: now + 300 };
   if (c.email) Object.assign(claims, { email: c.email, email_verified: true });
   const payload = b64(JSON.stringify(claims));
   return `${header}.${payload}.${b64(sign(null, Buffer.from(`${header}.${payload}`), privateKey))}`;

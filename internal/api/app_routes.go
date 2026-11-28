@@ -30,13 +30,14 @@ type HistoryVerdict struct {
 	SupersededBy *string `json:"superseded_by"`
 }
 
-// VerdictHistory is every verdict on one subject, superseded ones included, oldest first.
-func (o *Ops) VerdictHistory(ctx context.Context, kind, ref string) ([]HistoryVerdict, error) {
+// VerdictHistory is every verdict workspace holds on one subject, superseded ones included,
+// oldest first. A subject only another workspace has judged has no verdicts here.
+func (o *Ops) VerdictHistory(ctx context.Context, workspace, kind, ref string) ([]HistoryVerdict, error) {
 	norm, err := verdicts.NormalizeSubject(verdicts.SubjectKind(kind), ref)
 	if err != nil {
 		return nil, AsAPIError(err)
 	}
-	vs, err := o.History.ListSubject(ctx, verdicts.SubjectKey{Kind: verdicts.SubjectKind(kind), Ref: norm})
+	vs, err := o.History.ListSubject(ctx, workspace, verdicts.SubjectKey{Kind: verdicts.SubjectKind(kind), Ref: norm})
 	if err != nil {
 		return nil, rubricsDown()
 	}
@@ -59,7 +60,7 @@ func (o *Ops) VerdictHistory(ctx context.Context, kind, ref string) ([]HistoryVe
 
 func (s *Server) verdictHistory(w http.ResponseWriter, r *http.Request) {
 	q := r.URL.Query()
-	vs, err := s.Ops.VerdictHistory(r.Context(), q.Get("subject_kind"), q.Get("subject_ref"))
+	vs, err := s.Ops.VerdictHistory(r.Context(), workspaceOf(r), q.Get("subject_kind"), q.Get("subject_ref"))
 	if err != nil {
 		writeError(w, err)
 		return
@@ -67,8 +68,9 @@ func (s *Server) verdictHistory(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]any{"verdicts": vs})
 }
 
-func (o *Ops) ListScopes(ctx context.Context) ([]runs.Scope, error) {
-	sc, err := o.Runs.Scopes(ctx)
+// ListScopes lists the scopes workspace's runs were reported in.
+func (o *Ops) ListScopes(ctx context.Context, workspace string) ([]runs.Scope, error) {
+	sc, err := o.Runs.Scopes(ctx, workspace)
 	if errors.Is(err, runs.ErrUnavailable) {
 		return nil, registryDown()
 	}
@@ -76,7 +78,7 @@ func (o *Ops) ListScopes(ctx context.Context) ([]runs.Scope, error) {
 }
 
 func (s *Server) listScopes(w http.ResponseWriter, r *http.Request) {
-	sc, err := s.Ops.ListScopes(r.Context())
+	sc, err := s.Ops.ListScopes(r.Context(), workspaceOf(r))
 	if err != nil {
 		writeError(w, err)
 		return
