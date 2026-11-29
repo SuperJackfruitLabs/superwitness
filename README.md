@@ -142,12 +142,13 @@ light and dark, at 1440 and 390 px wide (the file's header lists its options).
 |---|---|
 | Run document | `GET /v1/runs/superpipeline/{board}/{run}` |
 | Spans, logs (paged) | `GET …/spans?cursor=&limit=`, `GET …/logs?cursor=&level=&limit=` |
+| Transcript of an attempt | `GET …/transcript`, `GET …/transcript/items/{seq_from}` |
 | Attempt → run | `GET /v1/runs/by-attempt/{attempt}` (302) |
 | Record a verdict | `POST /v1/verdicts` |
 | Report runs (service principals with `runs:write`) | `POST /v1/runs` |
 | List runs | `GET /v1/runs?source=&scope=&status=&executor=&stage_key=&since=&until=&needs_verdict=&cursor=&limit=` |
 | Rubrics | `GET /v1/rubrics`, `GET /v1/rubrics/{id}/{version}` |
-| MCP (streamable HTTP) | `/mcp`: `get_run`, `list_run_spans`, `list_run_logs`, `list_runs`, `record_verdict` |
+| MCP (streamable HTTP) | `/mcp`: `get_run`, `list_run_spans`, `list_run_logs`, `list_runs`, `record_verdict`, `get_transcript` |
 | The app (sign in with AgentPod) | `/`, `/runs/superpipeline/{board}/{run}`, `/rubrics` |
 | Who am I, verdict history, scopes | `GET /v1/me`, `GET /v1/verdicts?subject_kind=&subject_ref=`, `GET /v1/scopes` |
 | Health | `GET /health` (no auth; always 200 while alive, per-source status in the body) |
