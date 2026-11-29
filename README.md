@@ -17,9 +17,12 @@ cards, runs and approval gates; [SuperMessage](https://github.com/SuperJackfruit
 is the Matrix client that puts agents in the conversation. SuperWitness records what happened and
 whether it was any good.
 
-> **Status: v0.0.8** ([changelog](CHANGELOG.md)). Run documents cover SuperPipeline runs, with attempts read from the
-> AgentPod hub, and a run registry lists the runs sources report; a web app reads and judges them. To try it without either product, `SW_FAKE_SOURCES=1` serves one development run
-> on loopback.
+> **Status: v0.0.14** ([changelog](CHANGELOG.md)). Run documents cover SuperPipeline runs, with
+> attempts and transcripts read from the AgentPod hub. What it reads from both is pinned by
+> treaty's published contracts. A run registry lists the runs sources report, filterable by
+> stage. A web app reads the runs and records verdicts on them. On `main`, not yet released, every
+> run, verdict and rubric belongs to one workspace and a caller sees only its own. To try it
+> without either product, `SW_FAKE_SOURCES=1` serves one development run on loopback.
 
 ## What it is for
 
@@ -72,7 +75,7 @@ curl -fsSL https://github.com/SuperJackfruitLabs/superwitness/releases/latest/do
 This downloads the release tarball for your platform (Linux or macOS, amd64 or arm64), checks it
 against the release's `SHA256SUMS`, and installs `superwitness` and a short alias, `suwi`
 (a symlink to it), into `~/.local/bin`. It never uses sudo, refuses to overwrite a different
-program at either name, and refuses a download it cannot verify. `VERSION=v0.0.8` pins a release;
+program at either name, and refuses a download it cannot verify. `VERSION=v0.0.14` pins a release;
 `BIN_DIR=/some/dir` changes where it installs.
 
 `superwitness skill` prints an operations skill for agents (what each command does and which ones change data); `suwi skill install` writes it to `~/.claude/skills`, and `SKILL_DIR=<dir>` on the installer does the same. Needs v0.0.7 or later.
@@ -139,12 +142,13 @@ light and dark, at 1440 and 390 px wide (the file's header lists its options).
 |---|---|
 | Run document | `GET /v1/runs/superpipeline/{board}/{run}` |
 | Spans, logs (paged) | `GET …/spans?cursor=&limit=`, `GET …/logs?cursor=&level=&limit=` |
+| Transcript of an attempt | `GET …/transcript`, `GET …/transcript/items/{seq_from}` |
 | Attempt → run | `GET /v1/runs/by-attempt/{attempt}` (302) |
 | Record a verdict | `POST /v1/verdicts` |
 | Report runs (service principals with `runs:write`) | `POST /v1/runs` |
 | List runs | `GET /v1/runs?source=&scope=&status=&executor=&stage_key=&since=&until=&needs_verdict=&cursor=&limit=` |
 | Rubrics | `GET /v1/rubrics`, `GET /v1/rubrics/{id}/{version}` |
-| MCP (streamable HTTP) | `/mcp`: `get_run`, `list_run_spans`, `list_run_logs`, `list_runs`, `record_verdict` |
+| MCP (streamable HTTP) | `/mcp`: `get_run`, `list_run_spans`, `list_run_logs`, `list_runs`, `record_verdict`, `get_transcript` |
 | The app (sign in with AgentPod) | `/`, `/runs/superpipeline/{board}/{run}`, `/rubrics` |
 | Who am I, verdict history, scopes | `GET /v1/me`, `GET /v1/verdicts?subject_kind=&subject_ref=`, `GET /v1/scopes` |
 | Health | `GET /health` (no auth; always 200 while alive, per-source status in the body) |
