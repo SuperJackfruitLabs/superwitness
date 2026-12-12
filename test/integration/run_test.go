@@ -22,8 +22,6 @@ import (
 	"time"
 
 	"github.com/golang-jwt/jwt/v5"
-	"github.com/testcontainers/testcontainers-go"
-	"github.com/testcontainers/testcontainers-go/wait"
 	"go.opentelemetry.io/otel/attribute"
 	"go.opentelemetry.io/otel/exporters/otlp/otlplog/otlploghttp"
 	"go.opentelemetry.io/otel/exporters/otlp/otlptrace/otlptracehttp"
@@ -53,27 +51,6 @@ const (
 	publicURL = "https://superwitness.test"
 	digest    = "sha256:c1a88701c4409ae0eafb5f51ec7dabbe5f18037c1256baa045ab8cabf7ed3426"
 )
-
-func startVictoria(t *testing.T, image, port string) string {
-	t.Helper()
-	ctx := context.Background()
-	ctr, err := testcontainers.GenericContainer(ctx, testcontainers.GenericContainerRequest{
-		ContainerRequest: testcontainers.ContainerRequest{
-			Image: image, ExposedPorts: []string{port},
-			WaitingFor: wait.ForHTTP("/health").WithPort(port).WithStartupTimeout(90 * time.Second),
-		},
-		Started: true,
-	})
-	testcontainers.CleanupContainer(t, ctr)
-	if err != nil {
-		t.Fatalf("start %s: %v", image, err)
-	}
-	ep, err := ctr.PortEndpoint(ctx, port, "http")
-	if err != nil {
-		t.Fatal(err)
-	}
-	return ep
-}
 
 type hubFake struct {
 	executionAvailable atomic.Bool
@@ -333,8 +310,8 @@ func eventually(t *testing.T, within time.Duration, cond func() bool) {
 func TestRunDocumentEndToEnd(t *testing.T) {
 	ctx := context.Background()
 	dsn := testutil.StartPostgres(t)
-	vt := startVictoria(t, vtImage, "10428/tcp")
-	vl := startVictoria(t, vlImage, "9428/tcp")
+	vt := testutil.StartVictoria(t, vtImage, "10428/tcp")
+	vl := testutil.StartVictoria(t, vlImage, "9428/tcp")
 	hub := newHub(t)
 	sp := newSuperpipeline(t)
 	hubTrace, attemptCtx := seedTraces(t, vt)

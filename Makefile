@@ -64,10 +64,15 @@ licenses:
 
 # The end-to-end test: the built binary in fake mode, a stand-in hub, a throwaway Postgres in
 # Docker, and Playwright driving Chromium. Needs `npx playwright install chromium` once.
+# With E2E_DATABASE_URL set (a CI job that runs Postgres as a service, an empty database), it
+# uses that database and starts no container.
 E2E_PG = superwitness-e2e-postgres
 E2E_DSN = postgres://sw:sw@127.0.0.1:55432/superwitness?sslmode=disable
 
 e2e: build
+ifdef E2E_DATABASE_URL
+	cd web && npx playwright test
+else
 	docker rm -fv $(E2E_PG) >/dev/null 2>&1 || true
 	docker run -d --rm --name $(E2E_PG) -e POSTGRES_USER=sw -e POSTGRES_PASSWORD=sw -e POSTGRES_DB=superwitness \
 	  -p 127.0.0.1:55432:5432 postgres:17-alpine >/dev/null
@@ -75,3 +80,4 @@ e2e: build
 	  i=$$((i+1)); if [ $$i -ge 60 ]; then echo 'e2e: Postgres not ready after 60 s' >&2; docker rm -fv $(E2E_PG) >/dev/null; exit 1; fi; sleep 1; \
 	done
 	cd web && E2E_DATABASE_URL='$(E2E_DSN)' npx playwright test; status=$$?; docker rm -fv $(E2E_PG) >/dev/null; exit $$status
+endif

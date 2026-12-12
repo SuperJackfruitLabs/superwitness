@@ -15,8 +15,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/testcontainers/testcontainers-go"
-	"github.com/testcontainers/testcontainers-go/wait"
+	"github.com/SuperJackfruitLabs/superwitness/internal/testutil"
 	"go.opentelemetry.io/otel/attribute"
 	"go.opentelemetry.io/otel/exporters/otlp/otlplog/otlploghttp"
 	"go.opentelemetry.io/otel/exporters/otlp/otlptrace/otlptracehttp"
@@ -31,27 +30,6 @@ const (
 	itTracesImage = "victoriametrics/victoria-traces:v0.12.0"
 	itLogsImage   = "victoriametrics/victoria-logs:v1.53.0"
 )
-
-func itStartVictoria(t *testing.T, image, port string) string {
-	t.Helper()
-	ctx := context.Background()
-	ctr, err := testcontainers.GenericContainer(ctx, testcontainers.GenericContainerRequest{
-		ContainerRequest: testcontainers.ContainerRequest{
-			Image: image, ExposedPorts: []string{port},
-			WaitingFor: wait.ForHTTP("/health").WithPort(port).WithStartupTimeout(90 * time.Second),
-		},
-		Started: true,
-	})
-	testcontainers.CleanupContainer(t, ctr)
-	if err != nil {
-		t.Fatalf("start %s: %v", image, err)
-	}
-	ep, err := ctr.PortEndpoint(ctx, port, "http")
-	if err != nil {
-		t.Fatal(err)
-	}
-	return ep
-}
 
 func itTracer(t *testing.T, vt, service string) *sdktrace.TracerProvider {
 	t.Helper()
@@ -150,8 +128,8 @@ func itSeedTelemetry(t *testing.T, vt, vl string) itSeed {
 }
 
 func TestIntegrationVictoriaEngines(t *testing.T) {
-	vt := itStartVictoria(t, itTracesImage, "10428/tcp")
-	vl := itStartVictoria(t, itLogsImage, "9428/tcp")
+	vt := testutil.StartVictoria(t, itTracesImage, "10428/tcp")
+	vl := testutil.StartVictoria(t, itLogsImage, "9428/tcp")
 	seed := itSeedTelemetry(t, vt, vl)
 	traces := TracesClient{BaseURL: vt}
 	logs := LogsClient{BaseURL: vl}
@@ -292,7 +270,7 @@ func TestIntegrationVictoriaEngines(t *testing.T) {
 // an hour? TracesClient.Scan enumerates services from that list, so a service missing from
 // it would be a blind spot for flow 9.
 func TestIntegrationServicesListsOldOnlyService(t *testing.T) {
-	vt := itStartVictoria(t, itTracesImage, "10428/tcp")
+	vt := testutil.StartVictoria(t, itTracesImage, "10428/tcp")
 	ctx := context.Background()
 	old := time.Now().Add(-3 * time.Hour)
 	tp := itTracer(t, vt, "swcit-old-only")
