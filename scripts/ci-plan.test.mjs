@@ -29,6 +29,9 @@ const pr = (git, base = SHA_A, head = SHA_B) => planFor({ event: 'pull_request',
 const cli = (args, env) =>
   spawnSync(process.execPath, [SCRIPT, ...args], { cwd: ROOT, encoding: 'utf8', env: { PATH: process.env.PATH ?? '', ...env } });
 
+// On the forge, CI runs for pull requests only; main, tags and schedules run on GitHub.
+const FORGE_OR_PR = "github.server_url == 'https://github.com' || github.event_name == 'pull_request'";
+
 void describe('classifier', () => {
   for (const [name, paths] of [
     ['README.de.md only', ['README.de.md']],
@@ -385,7 +388,7 @@ void describe('the workflow keeps its contract', () => {
 
   void test('check runs unless cancelled and judges every planned job', () => {
     const body = job('check');
-    assert.ok(body.includes(`    needs: [changes, ${Object.keys(JOBS).join(', ')}]\n    if: \${{ !cancelled() }}\n`));
+    assert.ok(body.includes(`    needs: [changes, ${Object.keys(JOBS).join(', ')}]\n    if: \${{ !cancelled() && (${FORGE_OR_PR}) }}\n`));
     assert.ok(body.includes('run: node scripts/ci-plan.mjs aggregate'));
   });
 
@@ -422,6 +425,20 @@ void describe('the workflow keeps its contract', () => {
   });
 
   void test('the staging deploy is untouched: push to main only, after go, web and integration', () => {
-    assert.ok(job('deploy-staging').includes("    needs: [go, web, integration]\n    if: github.ref == 'refs/heads/main' && github.event_name == 'push'\n"));
+    assert.ok(job('deploy-staging').includes("    needs: [go, web, integration]\n    if: github.server_url == 'https://github.com' && github.ref == 'refs/heads/main' && github.event_name == 'push'\n"));
+  });
+
+  void test('on the forge only pull requests run: changes and check are gated, and paths come from the clone', () => {
+    assert.ok(job('changes').includes(`    if: ${FORGE_OR_PR}\n`));
+    assert.ok(job('changes').includes('        id: filter\n'));
+    assert.ok(!job('changes').includes('dorny/'));
+    // Every other planned job needs changes, so it skips on the forge whenever changes does.
+    for (const name of Object.keys(JOBS)) assert.ok(job(name).includes('needs: [changes]'), name);
+  });
+
+  void test('claude-triage waits for every other job and runs only on failed forge pull requests', () => {
+    const body = job('claude-triage');
+    assert.ok(body.includes(`    needs: [changes, ${Object.keys(JOBS).join(', ')}, check]\n`));
+    assert.ok(body.includes("if: failure() && github.event_name == 'pull_request' && github.server_url != 'https://github.com'"));
   });
 });

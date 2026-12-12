@@ -4,6 +4,7 @@ package testutil
 
 import (
 	"context"
+	"fmt"
 	"net/url"
 	"os"
 	"path/filepath"
@@ -33,15 +34,44 @@ func StartPostgresWithRoles(t *testing.T) Roles {
 		t.Fatal(err)
 	}
 	defer conn.Close(ctx)
-	// StartPostgres made a database named superwitness; the provision SQL creates its own.
-	exec(t, conn, "DROP DATABASE superwitness")
+	if server := os.Getenv(PostgresURLEnv); server != "" {
+		claimRoles(t, server)
+	} else {
+		// StartPostgres made a database named superwitness; the provision SQL creates its own.
+		exec(t, conn, "DROP DATABASE superwitness")
+	}
 	for _, stmt := range ReadmeSQL(t, "provision") {
 		exec(t, conn, stmt)
 	}
 	// Passwords (or peer/cert auth) are per deployment, so README's SQL leaves them out.
 	exec(t, conn, "ALTER ROLE superwitness_owner PASSWORD 'owner'")
 	exec(t, conn, "ALTER ROLE superwitness_app PASSWORD 'app'")
-	return Roles{OwnerDSN: withUser(t, super, "superwitness_owner", "owner"), AppDSN: withUser(t, super, "superwitness_app", "app")}
+	db := withDB(t, super, "superwitness")
+	return Roles{OwnerDSN: withUser(t, db, "superwitness_owner", "owner"), AppDSN: withUser(t, db, "superwitness_app", "app")}
+}
+
+// rolesLock is the advisory lock key that serialises README's provision SQL on a shared server.
+const rolesLock = 7461
+
+// claimRoles makes a shared server ready for README's provision SQL, whose role and database
+// names are fixed and cluster-wide. It holds an advisory lock until the test ends, so tests in
+// other packages wait their turn, and removes the database and roles before and after.
+func claimRoles(t *testing.T, server string) {
+	t.Helper()
+	ctx := context.Background()
+	lock, err := pgx.Connect(ctx, withDB(t, server, "postgres"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	exec(t, lock, fmt.Sprintf("SELECT pg_advisory_lock(%d)", rolesLock))
+	t.Cleanup(func() { _ = lock.Close(ctx) }) // closing the session releases the lock
+	reset := []string{
+		"DROP DATABASE IF EXISTS superwitness WITH (FORCE)",
+		"DROP ROLE IF EXISTS superwitness_app",
+		"DROP ROLE IF EXISTS superwitness_owner",
+	}
+	adminExec(t, server, reset...)
+	t.Cleanup(func() { adminExec(t, server, reset...) }) // runs before the lock closes
 }
 
 // GrantRuntime runs README's runtime-grants SQL, verbatim, as the owner role.

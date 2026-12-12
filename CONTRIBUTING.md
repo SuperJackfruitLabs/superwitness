@@ -12,7 +12,7 @@ review. Each check is a job in `.github/workflows/ci.yml`:
 | Check | What it runs |
 |---|---|
 | `go` | `go vet` and the golangci-lint ratchet, unit tests (the architecture test among them), the licence check, and the docs-claims and internal-reference guards |
-| `integration` | tests against real Postgres, VictoriaTraces and VictoriaLogs containers |
+| `integration` | tests against real Postgres, VictoriaTraces and VictoriaLogs (service containers in CI) |
 | `web` | the embedded SvelteKit app's type check, lint ratchet, tests and build, and a check that the committed bundle is current |
 | `landing` | the superwitness.dev build |
 | `docs` | the docs.superwitness.dev build |
@@ -26,7 +26,9 @@ requests; see [SECURITY.md](SECURITY.md).
 ## Building and testing
 
 You need Go (the version is in `go.mod`), Node, and Docker for the integration
-tests.
+tests. The tests start their own containers; CI runs Postgres and Victoria as job services
+instead and hands the tests their addresses (`TEST_POSTGRES_URL`, `TEST_VICTORIA_TRACES_URL`,
+`TEST_VICTORIA_LOGS_URL`, and `E2E_DATABASE_URL` for `make e2e`), which you can do too.
 
 ```sh
 make build              # bin/superwitness
@@ -85,8 +87,7 @@ cd docs-site && npm ci && npm run dev    # http://localhost:4328
 Anything superwitness links or ships must be permissively licensed (MIT,
 Apache-2.0, BSD, ISC). There's no AGPL and no source-available licences such
 as ELv2, BSL, FSL or SSPL. `make licenses` enforces this for Go modules.
-Credit bundled components in [NOTICE](NOTICE). Dependabot opens update pull
-requests weekly.
+Credit bundled components in [NOTICE](NOTICE).
 
 ## Releases
 
