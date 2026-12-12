@@ -1,13 +1,17 @@
 # Contributing
 
-superwitness lives at https://github.com/SuperJackfruitLabs/superwitness.
+superwitness lives on the workspace forge, where its pull requests and their checks run. The
+GitHub copy, https://github.com/SuperJackfruitLabs/superwitness, carries `main` and the `v*` tags;
+its Actions run `main` (the staging deploy and the public sites) and the tags (production).
 Documentation is at https://docs.superwitness.dev.
 
 ## Branch flow
 
-There's a single maintainer, and work happens on a trunk. Changes land on
-**`main`** through a pull request, gated by the required checks rather than by
-review. Each check is a job in `.github/workflows/ci.yml`:
+There's a single maintainer, and work happens on a trunk. Changes land on **`main`** through a
+short-lived branch and a pull request on the forge, gated by the checks rather than by review.
+The operator merges with the forge's merge button, which rebases: each commit lands as written,
+under its author's name, so keep one commit per item. Nothing pushes straight to `main`. Each
+check is a job in `.github/workflows/ci.yml`:
 
 | Check | What it runs |
 |---|---|
@@ -19,9 +23,8 @@ review. Each check is a job in `.github/workflows/ci.yml`:
 | `docs-claims` | the `internal/docsclaims` tests, on a docs- or landing-only pull request, where `go` is skipped |
 | `e2e` | the app in Chromium against fake mode, a stand-in hub and Postgres |
 
-Branch protection requires all six to pass and the branch to be up to date
-with `main`, so rebase before merging. Security issues don't go through pull
-requests; see [SECURITY.md](SECURITY.md).
+The `check` job is the run's verdict: it passes only when every planned job ended as planned.
+Security issues don't go through pull requests; see [SECURITY.md](SECURITY.md).
 
 ## Building and testing
 
