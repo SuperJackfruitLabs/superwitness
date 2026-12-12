@@ -87,8 +87,7 @@ cd docs-site && npm ci && npm run dev    # http://localhost:4328
 Anything superwitness links or ships must be permissively licensed (MIT,
 Apache-2.0, BSD, ISC). There's no AGPL and no source-available licences such
 as ELv2, BSL, FSL or SSPL. `make licenses` enforces this for Go modules.
-Credit bundled components in [NOTICE](NOTICE). Dependabot opens update pull
-requests weekly.
+Credit bundled components in [NOTICE](NOTICE).
 
 ## Releases
 
